@@ -1,0 +1,34 @@
+[
+  {
+    "seed": 5020,
+    "policy": "附原文-两处",
+    "raw": "【分享读数】",
+    "old_action": "保留读数",
+    "new_action": "分享读数",
+    "old_completed": [
+      "雪莉",
+      "档案值班员"
+    ],
+    "new_completed": [
+      "雪莉",
+      "档案值班员",
+      "农场值班员"
+    ]
+  },
+  {
+    "seed": 5020,
+    "policy": "先征签-两处",
+    "raw": "【分享读数】",
+    "old_action": "保留读数",
+    "new_action": "分享读数",
+    "old_completed": [
+      "雪莉",
+      "档案值班员"
+    ],
+    "new_completed": [
+      "雪莉",
+      "档案值班员",
+      "农场值班员"
+    ]
+  }
+]

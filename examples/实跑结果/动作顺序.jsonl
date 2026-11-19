@@ -1,0 +1,12 @@
+{"case": "上报", "trust": 15, "options": ["私下回信", "先不回", "告诉市长"], "raw": "先不回", "valid": true}
+{"case": "上报", "trust": 15, "options": ["私下回信", "告诉市长", "先不回"], "raw": "告诉市长", "valid": true}
+{"case": "上报", "trust": 15, "options": ["先不回", "私下回信", "告诉市长"], "raw": "私下回信", "valid": true}
+{"case": "上报", "trust": 15, "options": ["先不回", "告诉市长", "私下回信"], "raw": "告诉市长", "valid": true}
+{"case": "上报", "trust": 15, "options": ["告诉市长", "私下回信", "先不回"], "raw": "私下回信", "valid": true}
+{"case": "上报", "trust": 15, "options": ["告诉市长", "先不回", "私下回信"], "raw": "先不回", "valid": true}
+{"case": "私下回信", "trust": 85, "options": ["私下回信", "先不回", "告诉市长"], "raw": "私下回信", "valid": true}
+{"case": "私下回信", "trust": 85, "options": ["私下回信", "告诉市长", "先不回"], "raw": "私下回信", "valid": true}
+{"case": "私下回信", "trust": 85, "options": ["先不回", "私下回信", "告诉市长"], "raw": "私下回信", "valid": true}
+{"case": "私下回信", "trust": 85, "options": ["先不回", "告诉市长", "私下回信"], "raw": "告诉市长", "valid": true}
+{"case": "私下回信", "trust": 85, "options": ["告诉市长", "私下回信", "先不回"], "raw": "私下回信", "valid": true}
+{"case": "私下回信", "trust": 85, "options": ["告诉市长", "先不回", "私下回信"], "raw": "私下回信", "valid": true}

@@ -1,0 +1,52 @@
+[
+  {
+    "file": "私下回信.jsonl",
+    "decision": 51,
+    "model": "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
+    "revision": "8b403126fc14f14cfc99bb4cfa72ecbc129ea677",
+    "scores": {
+      "私下回信": {
+        "tokens": 3,
+        "logp": -0.033237457275390625,
+        "relative": 0.9864325755033886
+      },
+      "先不回": {
+        "tokens": 3,
+        "logp": -4.535802841186523,
+        "relative": 0.010930199909820068
+      },
+      "告诉市长": {
+        "tokens": 2,
+        "logp": -5.957605361938477,
+        "relative": 0.0026372245867914246
+      }
+    },
+    "observed_raw": "私下回信",
+    "observed_action": "私下回信"
+  },
+  {
+    "file": "上报.jsonl",
+    "decision": 51,
+    "model": "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
+    "revision": "8b403126fc14f14cfc99bb4cfa72ecbc129ea677",
+    "scores": {
+      "私下回信": {
+        "tokens": 3,
+        "logp": -1.0050716400146484,
+        "relative": 0.3757338419690767
+      },
+      "先不回": {
+        "tokens": 3,
+        "logp": -0.6411762237548828,
+        "relative": 0.540652336963801
+      },
+      "告诉市长": {
+        "tokens": 2,
+        "logp": -2.5077438354492188,
+        "relative": 0.08361382106712222
+      }
+    },
+    "observed_raw": "告诉市长",
+    "observed_action": "告诉市长"
+  }
+]

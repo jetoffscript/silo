@@ -1,0 +1,72 @@
+{
+  "verified_at": "2026-11-19T05:01:18+08:00",
+  "profile_sha256": "3a65d3632e59de751ea8e2aa89757801f9e7d3b24e18fe649d8330bb3be2680f",
+  "batches": {
+    "配对采样-20261119-014425-828475": {
+      "files": 256,
+      "model_calls": 1211,
+      "outcomes": 7430,
+      "starts_using_external_profile": 0
+    },
+    "领班三属性-20261119-020151-293074": {
+      "files": 1024,
+      "model_calls": 1024,
+      "outcomes": 1743,
+      "starts_using_external_profile": 0
+    },
+    "议事配对-20261119-015630-430442": {
+      "files": 216,
+      "model_calls": 2268,
+      "outcomes": 11187,
+      "starts_using_external_profile": 0
+    },
+    "协调席-20261119-020819-059970": {
+      "files": 58,
+      "model_calls": 841,
+      "outcomes": 3682,
+      "starts_using_external_profile": 0
+    },
+    "视角隔离-20261119-022903-271381": {
+      "files": 64,
+      "model_calls": 662,
+      "outcomes": 2922,
+      "starts_using_external_profile": 0
+    },
+    "视角隔离-20261119-030810-942813": {
+      "files": 128,
+      "model_calls": 1390,
+      "outcomes": 6131,
+      "starts_using_external_profile": 0
+    },
+    "市长政策-20261119-024809-971594": {
+      "files": 256,
+      "model_calls": 1012,
+      "outcomes": 5044,
+      "starts_using_external_profile": 0
+    },
+    "上报后续-20261119-033232-795126": {
+      "files": 128,
+      "model_calls": 1183,
+      "outcomes": 6396,
+      "starts_using_external_profile": 0
+    },
+    "联名窗口-20261119-025308-580806": {
+      "files": 46,
+      "model_calls": 628,
+      "outcomes": 2971,
+      "starts_using_external_profile": 0
+    },
+    "两日验收-20261119-012449-561518": {
+      "files": 192,
+      "model_calls": 1641,
+      "outcomes": 8983,
+      "starts_using_external_profile": 192
+    }
+  },
+  "totals": {
+    "files": 2368,
+    "model_calls": 11860,
+    "outcomes": 56489,
+    "starts_using_external_profile": 192
+  }
+}

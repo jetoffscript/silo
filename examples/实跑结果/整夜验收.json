@@ -1,0 +1,35 @@
+{
+  "verified_at": "2026-11-19T06:55:05+08:00",
+  "soak_games": 537,
+  "matched_groups": 179,
+  "replayed_soak_outcomes": 24985,
+  "starts_using_external_profile": 537,
+  "external_profile_sha256": "3a65d3632e59de751ea8e2aa89757801f9e7d3b24e18fe649d8330bb3be2680f",
+  "choices": 3501,
+  "fallback": 68,
+  "first": "2026-11-19T01:28:06+08:00",
+  "last": "2026-11-19T06:54:28+08:00",
+  "mlx_active_bytes": [
+    871558190
+  ],
+  "max_rss_bytes": 713375744,
+  "terminal_games": 29,
+  "replayed_terminal_outcomes": 2330,
+  "petition_outcomes": {
+    "已联名": 2
+  },
+  "hearing_results": {
+    "已结案": 27,
+    "未提出申请": 2
+  },
+  "completed": {
+    "夜间耐久-20261119-012755-602951": {
+      "groups": 179,
+      "finished": "2026-11-19T06:55:00.007794+08:00"
+    },
+    "终端全程-20261119-020936-553787": {
+      "games": 29,
+      "finished": "2026-11-19T06:49:56.039409+08:00"
+    }
+  }
+}
