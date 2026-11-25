@@ -13,6 +13,7 @@ import webbrowser
 from inference import load_responder
 from pixel_game import ROOT, Shift, ROSTER
 from pixel_perspective import mayor_view
+from pixel_mail import compose
 from pixel_campaign import Campaign
 
 
@@ -39,7 +40,7 @@ class Residents:
         return self.worker.submit(self.generate, messages, seed).result()
 
     def private_reply(self, name, letter, context):
-        return self([{'role':'system','content':f'你是{name}。只依据自己的经历，用一句话回复市长。'}, {'role':'user','content':json.dumps([context,letter],ensure_ascii=False)}])
+        return compose(self, name, letter, context)
 
 
 class Session:

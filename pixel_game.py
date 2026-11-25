@@ -8,6 +8,8 @@ from game import Game
 from world import ROSTER
 from pixel_space import arrive, layout, route
 from term import ONE, THREE
+from pixel_mail import compose
+from memory import recall
 
 ROOT = Path(__file__).resolve().parent
 BASE = ROOT / 'examples/排班期限/排班前.save.json'
@@ -74,8 +76,9 @@ class Shift:
             name, body = cmd['to'], cmd['text']
             g.deliver_mayor_letter(name, body)
             p = g.world.people[name]
-            prompt = [g.history[name][0], {'role':'user','content':json.dumps({'所在地':p.location,'自己的近期经历':p.observations[-4:],'自己的通信':g.history[name][-5:],'请回复市长的来信':body},ensure_ascii=False)}]
-            answer = g.respond(prompt).strip()
+            history = [m['content'] for m in g.history[name][1:-1]]
+            context = [f"我在{p.location}，担任{ROSTER[name]['岗位']}。", *recall(p.observations,body), *history[-4:]]
+            answer = compose(g.respond,name,body,context)
             if answer:
                 g.history[name].append({'role':'assistant','content':answer})
                 g.record_mail(name,'市长',answer,'reply')
