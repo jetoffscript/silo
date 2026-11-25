@@ -6,7 +6,7 @@ from pathlib import Path
 from checkpoint import restore_data, snapshot
 from game import Game
 from world import ROSTER
-from pixel_space import arrive, layout, route
+from pixel_space import MAP_VERSION, arrive, layout, route
 from term import DURATIONS, ONE, THREE
 from council import PILOT
 import re
@@ -26,10 +26,11 @@ class Shift:
         self.events = saved['events'] if saved else []
         self.readers = saved['readers'] if saved else {}
         self.routes = saved.get('routes', {}) if saved else {}
+        self.map_version = saved.get('mapVersion', 1) if saved else MAP_VERSION
         self.positions = {}
         for name, resident in self.game.world.people.items():
             path = self.routes.get(name)
-            tile = path[-1] if path else arrive(name, resident.location, self.positions.values())
+            tile = path[-1] if path else arrive(name, resident.location, self.positions.values(), self.map_version)
             self.positions[name] = tile
         if not saved:
             for mail in self.game.mayor_mail:
@@ -120,12 +121,12 @@ class Shift:
         destinations = dict(stationary)
         for n,p in g.world.people.items():
             if n not in stationary:
-                destinations[n] = arrive(n, p.location, destinations.values())
-        self.routes = {n:route(self.positions[n],tile) for n,tile in destinations.items()}
+                destinations[n] = arrive(n, p.location, destinations.values(), self.map_version)
+        self.routes = {n:route(self.positions[n],tile,self.map_version) for n,tile in destinations.items()}
         self.positions = destinations
 
     def dump(self):
-        return dict(game=snapshot(self.game),events=self.events,readers=self.readers,routes=self.routes)
+        return dict(game=snapshot(self.game),events=self.events,readers=self.readers,routes=self.routes,mapVersion=self.map_version)
 
     def snapshot(self):
         g=self.game
@@ -142,4 +143,4 @@ class Shift:
             _,d,_,hm=g.clock(g.term.start+4-g.minutes).split()
             hh,mm=map(int,hm.split(':'))
             next_shift=dict(day=int(d),minute=hh*60+mm, shifts=DURATIONS[g.term.command])
-        return dict(map=layout(),mode='shift',seed=g.decision_seed,day=int(day),time=time,minute=h*60+m,people=people,events=list(self.events),inbox=[e for e in self.events if e['to']=='市长'],board=[e for e in self.events if e['kind']=='notice'],orders=[] if g.term.command else [dict(id='one',label=ONE),dict(id='three',label=THREE)],shiftComplete=g.term.closed,nextShift=next_shift,outcome=None,backend='本机 Qwen · 居民独立推理',briefing=g.reports[-1][1] if g.term.closed else '三层代表签下原约定：联合值班先试行一班，到点各部门可恢复原班。签发四分钟后点名。')
+        return dict(map=layout(self.map_version),mode='shift',seed=g.decision_seed,day=int(day),time=time,minute=h*60+m,people=people,events=list(self.events),inbox=[e for e in self.events if e['to']=='市长'],board=[e for e in self.events if e['kind']=='notice'],orders=[] if g.term.command else [dict(id='one',label=ONE),dict(id='three',label=THREE)],shiftComplete=g.term.closed,nextShift=next_shift,outcome=None,backend='本机 Qwen · 居民独立推理',briefing=g.reports[-1][1] if g.term.closed else '三层代表签下原约定：联合值班先试行一班，到点各部门可恢复原班。签发四分钟后点名。')

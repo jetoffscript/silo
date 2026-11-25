@@ -4,9 +4,10 @@ from hashlib import blake2b
 import re
 
 from pixel_bulletin import bulletin_answer
+import pixel_delegation
 from pixel_mail import physical_request
 from pixel_equipment import inspect_with_lamp
-from pixel_space import arrive, layout, route, encounters
+from pixel_space import MAP_VERSION, arrive, layout, route, encounters
 from pixel_society import (
     ON_DUTY,
     DIARY_TAGS,
@@ -87,13 +88,16 @@ def floor_at(name, place):
 class Campaign:
     """responder(name, inbound_text, context: list[str]) 可选，只生成私信答复的措辞。"""
 
-    def __init__(self, seed=18, responder=None, *, opening='seed'):
+    def __init__(self, seed=18, responder=None, *, opening='seed', decider=None):
         if opening not in ('seed', 'routine', 'rupture'):
             raise ValueError('请选择上任时的地堡状况。')
         profiles = load_people(DEFAULT_PROFILES)
         self.responder = responder
+        self.decider = decider
+        self.model_label = "本机模型"
         self.data = {
             'version': 2,
+            'mapVersion': MAP_VERSION,
             'seed': seed,
             'day': 1,
             'hour': 8,
@@ -118,6 +122,7 @@ class Campaign:
             'rested': [],
             'pledges': [],
             'pending': [],
+            'delegations': [],
             'relief': [],
             'notices': [],
             'petition': None,
@@ -172,7 +177,7 @@ class Campaign:
                 if self.hour > 12 and ('午饭' in p['activity'] or '吃自带的饭' in p['activity']):
                     p['activity'] = self._idle_activity(n)
             if not p.get('route'):
-                p['route'] = [arrive(n, p['place'], occupied)]
+                p['route'] = [arrive(n, p['place'], occupied, self.data['mapVersion'])]
             occupied.append(p['route'][-1])
 
     @property
@@ -202,18 +207,20 @@ class Campaign:
         log.append(e)
         return e
 
-    def _remember(self, name, tag, text, source):
+    def _remember(self, name, tag, text, source, *, observed_at=None):
         remember_feeling(self.people[name], tag)
-        note = {'day': self.day, 'tag': tag, 'text': text, 'source': source}
-        annotate_memory(note, self.data['log'][int(source[1:])-1], name)
+        event = self.data['log'][int(source[1:])-1]
+        day, time = observed_at or (event['day'], event['time'])
+        note = {'day': day, 'time': time, 'tag': tag, 'text': text, 'source': source}
+        annotate_memory(note, event, name)
         p = self.people[name]
         p['memory'].append(note)
         if tag in DIARY_TAGS:
             p['diary'].append(note.copy())
             del p['diary'][:-50]
 
-    def _letter(self, sender, target, text, tag='letter'):
-        e = self._event('letter', sender, target, text)
+    def _letter(self, sender, target, text, tag='letter', **extra):
+        e = self._event('letter', sender, target, text, **extra)
         if sender in self.people:
             self._remember(sender, f'sent:{tag}', f'我写给{target}：{text}', e['id'])
         if target in self.people:
@@ -239,8 +246,8 @@ class Campaign:
         p = self.people[name]
         if p['place'] != place:
             occupied = [other['route'][-1] for n, other in self.people.items() if n != name]
-            destination = arrive(name, place, occupied)
-            p['route'].extend(route(p['route'][-1], destination)[1:])
+            destination = arrive(name, place, occupied, self.data['mapVersion'])
+            p['route'].extend(route(p['route'][-1], destination, self.data['mapVersion'])[1:])
         p.update(place=place, activity=activity, activityNode=[self.day, self.hour])
 
     def _idle_activity(self, name):
@@ -282,7 +289,8 @@ class Campaign:
             p['heard'].append(key)
             if 'loanEnd' in e:
                 p['observed_loan'] = {'mode': e['loanMode'], 'end': e['loanEnd']}
-            self._remember(name, e['tag'], f"在{p['place']}读到{e['from']}的原文：{e['text']}", key)
+            self._remember(name, e['tag'], f"在{p['place']}读到{e['from']}的原文：{e['text']}", key,
+                           observed_at=(self.day, clock(self.hour)))
             if e['tag'] == 'notice':
                 self._action(name, f"读到市长署名的通告：“{shorten(e['text'], 80)}”")
 
@@ -397,6 +405,13 @@ class Campaign:
         messages, self.data['pending'] = self.data['pending'], []
         for msg in messages:
             n, text = msg['to'], msg['text']
+            request = msg.get('delegation')
+            if 'delegation' not in msg and msg.get('source'):
+                source = self.data['log'][int(msg['source'][1:])-1]
+                request = pixel_delegation.parse_request(text, n, source['day'])
+            if request is not None:
+                pixel_delegation.accept_request(self, msg, request)
+                continue
             p = self.people[n]
             context = [
                 f"我是{ROSTER[n]['部门']}的{ROSTER[n]['岗位']}。{p['priority']}",
@@ -405,11 +420,15 @@ class Campaign:
                 *recall([f"〔{m['basis']}〕{m['text']}" for m in p['memory'] if m['basis'] not in ('市长来信','本人去信')], text),
             ]
             errand = physical_request(text, p['place'])
-            grounded = (errand, None) if errand else bulletin_answer(p, text, self.day)
+            grounded = pixel_delegation.query(self, n, text)
+            if grounded is None:
+                grounded = (errand, None) if errand else bulletin_answer(p, text, self.day)
             if grounded is None:
                 grounded = personal_answer(n, p, text, self.day, self.hour, msg.get('source'))
             if grounded is None:
                 grounded = witnessed_answer(n,p,text,self.day)
+            if grounded is None:
+                grounded = pixel_delegation.unclear_contact(text)
             if grounded is not None:
                 answer = grounded[0]
             elif p['debt']:
@@ -428,7 +447,11 @@ class Campaign:
                     # 模型是可选的措辞接口，故障时仍按收件人所知回信并继续走钟。
                     result = None
                 if isinstance(result, str) and result.strip():
-                    answer, origin = result.strip()[:2000], '本机模型'
+                    if pixel_delegation.unsupported_promise(result):
+                        answer = '我还没有为这件事排上投信。请写明一位收件人，并把要我代寄的原话单独引出来。'
+                        origin = '本人记录'
+                    else:
+                        answer, origin = result.strip()[:2000], self.model_label
             self.data['reply_backend'] = origin
             letter = self._letter(n, MAYOR, answer)
             letter['backend'] = origin
@@ -541,7 +564,7 @@ class Campaign:
         self._talk(witnesses[0], witnesses[1], reading, tag)
         for n in witnesses[2:]:
             self._action(n, reading, tag)
-        self._letter('唐梅', MAYOR, reading + ('苗床到红线，请派支援班清滤网。' if tag == 'dry' else '苗床已浇。'), tag)
+        self._letter('唐梅', MAYOR, reading + ('苗床到红线，请派支援班清滤网。' if tag == 'dry' else '苗床已浇。'), tag)['meter'] = d['water']
         self._letter('晚班领班', '陈冬', reading, tag)
         if tag == 'dry' and '林禾' not in witnesses:
             self._letter('晚班领班', '林禾', reading, tag)
@@ -755,7 +778,7 @@ class Campaign:
                 self._action(n, '晚班到渠口清淤，接上旁通。', 'clean')
                 self.people[n]['shift'] = '清渠'
             d['water'] = min(6, d['water'] + 3)
-            self._letter('许澄', MAYOR, f"晚班旁通已接上，实测蓄水{d['water']}格。", 'water')
+            self._letter('许澄', MAYOR, f"晚班旁通已接上，实测蓄水{d['water']}格。", 'water')['meter'] = d['water']
             d['support_used'] = True
             self._check_emergency_water()
         res = d['resolution']
@@ -892,6 +915,10 @@ class Campaign:
         keep_evening_plans(self, set(present))
 
     def _step(self):
+        if self.data['delegations']:
+            next_day = self.day + (self.hour == HOURS[-1])
+            next_hour = HOURS[(HOURS.index(self.hour) + 1) % len(HOURS)]
+            pixel_delegation.deliver_due(self, pixel_delegation.when(next_day, next_hour * 60))
         dinner=self.data['dinner']
         reserved=(dinner['host'],dinner['guest']) if dinner and dinner['state']=='accepted' and dinner['day']==self.day else ()
         views = departure_views(self.people, reserved)
@@ -913,7 +940,7 @@ class Campaign:
         routes = {n: p['route'] for n, p in self.people.items()}
         limit = max(map(len, routes.values()))
         busy = set()
-        map_data = layout()
+        map_data = layout(self.data['mapVersion'])
         for a, b, tick, point in encounters(routes):
             if a in busy or b in busy:
                 continue
@@ -989,8 +1016,10 @@ class Campaign:
                 if n not in self.people:
                     raise ValueError('没有这位居民。')
                 e = self._letter(MAYOR, n, text)
-                d['pending'].append({'to': n, 'text': text, 'source':e['id']})
-                self._promise(text, e['id'], private=n)
+                request = pixel_delegation.parse_request(text, n, self.day)
+                d['pending'].append({'to': n, 'text': text, 'source':e['id'], 'delegation':request})
+                if request is None:
+                    self._promise(text, e['id'], private=n)
             else:
                 target = command.get('postedAt', '三层换班板')
                 if target not in ('三层换班板', *BOARDS.values()):
@@ -1023,14 +1052,14 @@ class Campaign:
             )
         shift_day = self.day + (self.hour >= 18)
         next_shift = None if d['outcome'] else {'day': shift_day, 'minute': 18 * 60}
-        backend = '本地居民规则 · 私信可用本机模型' if self.responder else '本地居民规则 · 私信按本人经历答复'
+        backend = '本地居民规则 · 私信可用' + self.model_label if self.responder else '本地居民规则 · 私信按本人经历答复'
         if self.responder and d['reply_backend']:
             backend = '本地居民规则 · 最近私信回信使用' + d['reply_backend']
         return deepcopy(
             {
                 'mode': 'campaign',
                 'opening': 'rupture' if d['damage'] is not None else 'routine',
-                'map': layout(),
+                'map': layout(d['mapVersion']),
                 'seed': d['seed'],
                 'day': self.day,
                 'time': clock(self.hour),
@@ -1057,9 +1086,13 @@ class Campaign:
             raise ValueError('未能辨认十天任期存档。')
         game = cls.__new__(cls)
         game.responder = None
+        game.decider = None
+        game.model_label = "本机模型"
         game.data = deepcopy(state)
         game.data['version'] = 2
+        game.data.setdefault('mapVersion', 1)
         game.data.setdefault('relief', [])
+        game.data.setdefault('delegations', [])
         game.data.setdefault('damage', None)
         game.data.setdefault('workshop', [])
         game.data.setdefault('custody', None)

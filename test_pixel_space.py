@@ -39,3 +39,15 @@ class FloorPlanTests(unittest.TestCase):
             self.assertNotIn(arriving, group)
             self.assertTrue(6 < arriving['x'] < 12 and arriving['y'] < 7)
             group.append(arriving)
+
+    def test_dining_bench_is_solid_but_either_place_setting_remains_reachable(self):
+        from pixel_space import layout
+        level = layout()['floors'][1]
+        blocked = {tuple(p) for p in level['obstacles']}
+        self.assertTrue({(9, 5), (10, 5)} <= blocked)
+        door = dict(floor=2, x=8, y=7)
+        guest = dict(floor=2, x=10, y=4)
+        path = route(door, guest)
+        self.assertFalse(blocked & {(p['x'], p['y']) for p in path})
+        self.assertEqual(path[-1], guest)
+        self.assertFalse(layout(1)['floors'][1]['obstacles'])

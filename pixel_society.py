@@ -257,15 +257,23 @@ def pass_relief_letters(game):
             request['status'] = 'unanswered'
             game._letter(broker, requester, '我认识的人里没有能接你本岗的，这班还得另找。', 'no_cover')
             continue
-        helper = max(candidates, key=lambda n: p['trust'].get(n, 48))
+        known_work = {}
+        for n in candidates:
+            experience = dealing(p, n)
+            if experience and experience[0] == 'kept' and trust_custody(p, n):
+                known_work[n] = experience[2]
+        helper = max(candidates, key=lambda n: (n in known_work, p['trust'].get(n, 48)))
         request['helper'] = helper
         due = request['due']
         place = ROSTER[requester]['地点']
         # 有人抄下交班细节，有人只记住大意；收件人可向本人复核。
         vague = '书面' not in p['priority'] and game._roll(broker, '漏记时间') < 44
         timing = '好像是下一个晚班，我没抄日期' if vague else f'第{due}天晚班'
-        relay = game._letter(broker, helper, f'{requester}在路上托我转问。{timing}，你能替一班{place}吗？', 'relay')
+        reason = f"上回我同你办过的事落了实，这回先来问你。" if helper in known_work else ''
+        relay = game._letter(broker, helper, f'{requester}在路上托我转问。{reason}{timing}，你能替一班{place}吗？', 'relay')
         relay['because'] = request['ask']
+        if helper in known_work:
+            relay['selectionSource'] = known_work[helper]['source']
         h = game.people[helper]
         trusted = h['trust'].get(broker, 48)
         if vague:
@@ -314,7 +322,7 @@ def settle_relief(game):
             continue
         proof = game._cover(n, helper)
         proof.update(socialAction='covered', because=request['reply'], forResident=n)
-        game._letter(helper, '市长', f'在{ROSTER[n]["地点"]}我已替{n}签收晚班，今天的轮休可以从欠账中勾掉。', 'cover_report')
+        game._letter(helper, '市长', f'在{ROSTER[n]["地点"]}我已替{n}签收晚班，今天的轮休可以从欠账中勾掉。', 'cover_report').update(tag='cover_report', because=proof['id'])
         request['status'] = 'done'
 
 
@@ -515,27 +523,84 @@ def shift_answer(person, question, day, hour):
     return '我自己的记录里没有对应的替班回签和交班实录，不能说谁会到岗。', None
 
 
+# Only the participant's own observation or a letter delivered directly to them can
+# change their judgment. A promise, a mayor's assertion, and a third-party report cannot.
+OUTCOMES = {
+    'exchange': ('kept', '物件'), 'kept_word': ('kept', '单据'), 'reliable': ('kept', '共事'),
+    'paid': ('kept', '替班'), 'waited_exchange': ('missed', '物件'), 'missed_copy': ('missed', '单据'),
+    'waited': ('missed', '共事'), 'meal_decline': ('warned', '赴约'), 'failed_cover': ('blocked', '替班'),
+}
+
+
+def dealing(person, other, day=None):
+    for note in reversed(person['memory']):
+        result = OUTCOMES.get(note['tag'])
+        if not result or (day is not None and note['day'] != day):
+            continue
+        if other not in note.get('participants', ()) and other not in note['text']:
+            continue
+        if note['tag'] == 'paid' and other+'实际替岗' not in note['text']:
+            continue
+        if note['tag'] in ('meal_decline', 'failed_cover'):
+            if not note['text'].startswith(other + '写来：'):
+                continue
+        elif note.get('basis') not in ('亲历', '当面听到'):
+            continue
+        return (*result, note)
+    return None
+
+
+def relationship_answer(name, person, text, day):
+    direct = re.search(r'守信|信得过|能不能信|靠不靠谱|靠得住|打交道|托付|原单.*给',text)
+    future = re.search(r'还(?:会|敢)|下次|以后|愿(?:不愿)?意|敢不敢|放心|会不会',text)
+    task = re.search(r'托给|交给|托人|委托|借给|借出|托.*保管|交接|替班|代班|顶班|替.*班',text)
+    if not direct and not (future and task):
+        return None
+    names = [n for n in ROSTER if n != name and n in text]
+    if len(names) != 1:
+        return '你问的是哪位同事？我得照自己同那个人办过的事来说。', None
+    other = names[0]
+    experience = dealing(person,other,requested_day(text,day))
+    if not experience:
+        return f'我没有和{other}办过这类事的亲历或本人回信，还说不准。', None
+    outcome, domain, note = experience
+    citation = f"第{note['day']}天{note.get('time', '')}，{note['text']}"
+    wanted = '工具' if re.search(r'借给|借出|扳手|工具',text) else '替班' if re.search(r'替班|代班|顶班|替.*班',text) else '交接'
+    if outcome == 'kept':
+        if trust_custody(person, other):
+            decision = f'下回有{wanted}的事，我愿意再托{other}，到场再交接。'
+        else:
+            decision = f'下回有{wanted}的事，我愿意先同{other}试一次小件。'
+        if domain == '物件':
+            lead = '这回是我亲手经办的。'
+        else:
+            lead = ''
+    elif outcome == 'warned':
+        lead = '对方提前回了信，我没把这一回算作失约。'
+        decision = f'下回要托{other}，我会先问哪班有空。'
+    elif outcome == 'blocked':
+        lead = '这是对方回信说的经过。'
+        decision = f'下次我会先同{other}核对班表，再定人。'
+    else:
+        lead = '我只知道那回没碰上。'
+        decision = f'要再托{other}办{wanted}，我会先要一个能到的时刻。'
+    if wanted == '工具' and domain != '工具':
+        decision += '这条经历里没有工具借还的交接。'
+    return f'{citation} {lead}{decision}', note['source']
+
+
 def personal_answer(name, p, text, day, hour, question_source=None):
     """定点事实问题使用写信者自己的记录。返回可点击回查的世界事件ID。"""
     mail = received_letter(name, p, text, day, question_source)
     if mail is not None:
         return mail
+    relationship = relationship_answer(name, p, text, day)
+    if relationship is not None:
+        return relationship
     shift = shift_answer(p, text, day, hour)
     if shift is not None:
         return shift
     history = p['diary']
-    if re.search(r'守信|信得过|能不能信|靠不靠谱|靠得住|原单.*给', text):
-        named = [n for n in ROSTER if n in text and n != name]
-        evidence = [
-            m
-            for m in history
-            if m['tag'] in ('kept_word', 'missed_copy', 'paid', 'reliable')
-            and (not named or any(n in m['text'] for n in named))
-        ]
-        if evidence:
-            m = evidence[-1]
-            return f"我只能说自己见过的。第{m['day']}天，{m['text']}", m['source']
-        return '我还没有记下自己见过的履约经过，不能替人作证。', None
     if re.search(r'爽约|失约|没(?:去|来|赴约)|没能赴约|没赶上|放鸽子', text):
         due = day - 1 if '昨天' in text else None
         notes = [m for m in history if due is None or m['day'] == due]
@@ -933,4 +998,4 @@ def finish_filter_shift(game):
         proof = game._action(h, f"完成一小时清滤，蓄水从{before}格升到{game.data['water']}格。本岗收尾少做一小时。", 'filter_done')
         proof.update(because=hand['id'], socialAction='filtered')
         r.update(status='done', proof=proof['id'])
-        game._letter(n, '市长', proof['text'], 'filter_receipt')['because'] = proof['id']
+        game._letter(n, '市长', proof['text'], 'filter_receipt').update(because=proof['id'], meter=game.data['water'])

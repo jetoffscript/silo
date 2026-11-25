@@ -1,5 +1,6 @@
 """The local MLX adapter. Each call starts with the supplied role-local messages."""
 import os
+import re
 from pathlib import Path
 
 MODEL_ID = "mlx-community/Qwen2.5-1.5B-Instruct-4bit"
@@ -29,6 +30,29 @@ def action_text(raw, version=ACTION_FORMAT):
         else:
             break
     return text
+
+
+PRIORITY_FORMAT = ("请用两行回答。第一行写“行动：”和一个可选行动的原文。"
+                   "第二行写“看重：”，用一句自己的话说此刻最看重什么。")
+
+
+def split_priority(raw):
+    """只读取模型明确给出的字段。缺少理由仍允许执行单独的合法选项。"""
+    lines = raw.strip().splitlines()
+    if not lines:
+        return "", None
+    action_field = r"^(?:\*\*)?行动\s*[：:]\s*(?:\*\*)?\s*"
+    priority_field = r"^(?:\*\*)?看重\s*[：:]\s*(?:\*\*)?\s*"
+    action = re.sub(action_field, "", lines[0].strip())
+    rest = [line.strip() for line in lines[1:] if line.strip()]
+    if not rest:
+        return action, None
+    if re.match(priority_field, rest[0]) and not any(re.match(action_field, line) for line in rest):
+        explicit = re.sub(priority_field, "", rest[0]).strip()
+        if any(re.match(priority_field, line) for line in rest[1:]):
+            explicit = None
+        return action, explicit or None
+    return raw, None
 
 
 class LocalResponder:

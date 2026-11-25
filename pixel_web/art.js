@@ -1,3 +1,4 @@
+import { planPassing, passingOffset } from "./passing.js";
 import { markFollowPath } from "./follow-route.js";
 import { lightingPhase, lightLayer } from "./shift-light.js";
 import { visiblePairs, drawReceivedItem } from "./interactions.js";
@@ -66,6 +67,7 @@ export class SiloMap {
     this.canvas.parentElement.append(this.objects);
     this.faces = new Map();
     this.routes = new Map();
+    this.passes = new Map();
     this.selected = "";
     this.floor = 2;
     this.people = [];
@@ -258,7 +260,11 @@ export class SiloMap {
   setEnvironment(environment) {
     if (!this.mapData) return;
     const env = environment
-        ? { water: environment.water, board: environment.board, lamps: environment.lamps }
+        ? {
+            water: environment.water,
+            board: environment.board,
+            lamps: environment.lamps,
+          }
         : null,
       key = JSON.stringify(env);
     if (key === this.environmentKey) return;
@@ -371,6 +377,7 @@ export class SiloMap {
           .filter((p) => Array.isArray(p.route) && p.route.length)
           .map((p) => [p.name, p.route]),
       );
+      this.passes = planPassing(this.routes, map);
       this.longest = Math.max(
         0,
         ...Array.from(this.routes.values(), (r) => r.length - 1),
@@ -522,7 +529,23 @@ export class SiloMap {
         );
         if (!this.replay) this.faces.set(p.name, pose.facing);
       }
-      all.push({ p, pose });
+      const side =
+        this.replay && pose.moving
+          ? passingOffset(this.passes.get(p.name), tick)
+          : { x: 0, y: 0 };
+      all.push({
+        p,
+        pose,
+        passingSide:
+          side.y > 0.055 || side.x > 0.055
+            ? "right"
+            : side.y < -0.055 || side.x < -0.055
+              ? "left"
+              : "",
+        nearCrossing: side.nearCrossing,
+        footX: (pose.x + 0.5 + side.x) * TILE,
+        footY: (pose.y + 0.7 + side.y) * TILE,
+      });
     }
     const follow = all.find((o) => o.p.name === this.selected);
     if (follow && follow.pose.floor !== this.floor)
@@ -567,11 +590,11 @@ export class SiloMap {
       if (b.hidden) b.dataset.gesture = "";
     }
     visible.sort(
-      (a, b) => a.pose.y - b.pose.y || a.p.name.localeCompare(b.p.name),
+      (a, b) => a.footY - b.footY || a.p.name.localeCompare(b.p.name),
     );
     const cluster = new Map();
     for (const o of visible) {
-      const k = o.pose.x + "|" + o.pose.y;
+      const k = o.pose.moving ? o.p.name : o.pose.x + "|" + o.pose.y;
       const members = cluster.get(k) || [];
       members.push(o);
       cluster.set(k, members);
@@ -581,13 +604,13 @@ export class SiloMap {
       : [];
     for (const list of cluster.values()) {
       for (let i = 0; i < list.length; i++) {
-        const { p, pose } = list[i];
+        const { p, pose, footX, footY, passingSide, nearCrossing } = list[i];
         const x =
-          (pose.x + 0.5) * TILE +
+          footX +
           (list.length > 1
             ? (i - (list.length - 1) / 2) * Math.min(7, 16 / list.length)
             : 0);
-        const y = (pose.y + 0.7) * TILE + (i % 2) * 1;
+        const y = footY + (i % 2) * 1;
         g.oval(Math.round(x), Math.round(y), 7, 2, "#17271f68");
         if (p.name === this.selected) {
           g.oval(Math.round(x), Math.round(y), 8, 3, "#edcf79");
@@ -619,7 +642,7 @@ export class SiloMap {
               ? 3
               : 0,
           facing,
-          social?.gesture,
+          passingSide ? "pass" : social?.gesture,
         );
         if (social?.item)
           drawReceivedItem(
@@ -630,6 +653,7 @@ export class SiloMap {
           );
         const b = this.buttons.get(p.name);
         b.dataset.gesture = social?.gesture || "";
+        b.dataset.passingSide = nearCrossing ? passingSide : "";
         b.style.left = (x / this.canvas.width) * 100 + "%";
         b.style.top = (y / this.canvas.height) * 100 + "%";
         b.dataset.facing = facing;

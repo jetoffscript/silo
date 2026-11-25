@@ -36,11 +36,25 @@ def tiles():
 
 
 TILES = tiles()
+MAP_VERSION = 2
+# Footprints on the dining room floor. Seats at (9,4) and (10,4) can
+# be approached from the aisle beside the west end of the long bench.
+OBSTACLES = {
+    2: frozenset([(x, 1) for x in range(7, 12)] +
+                 [(x, 2) for x in range(7, 11)] +
+                 [(x, 3) for x in range(8, 11)] +
+                 [(9, 5), (10, 5), (7, 6), (11, 6)])
+}
 
 
-def layout():
-    return {'width':WIDTH,'height':HEIGHT,'floors':[
-        {'floor':f,'tiles':list(TILES),'sites':[dict(name=n,x=x,y=y) for n,x,y in sites]}
+def obstacles(floor, version):
+    return OBSTACLES.get(floor, ()) if version >= 2 else ()
+
+
+
+def layout(version=MAP_VERSION):
+    return {'width':WIDTH,'height':HEIGHT,'version':version,'floors':[
+        {'floor':f,'tiles':list(TILES),'obstacles':[list(pt) for pt in sorted(obstacles(f, version))],'sites':[dict(name=n,x=x,y=y) for n,x,y in sites]}
         for f,sites in SITES.items()]}
 
 
@@ -58,7 +72,7 @@ def position(name,place):
 
 
 @lru_cache(maxsize=4096)
-def _path(start,end):
+def _path(start,end,version):
     queue=deque([start])
     previous={start:None}
     while queue:
@@ -75,16 +89,17 @@ def _path(start,end):
             options.extend([(f-1,x,y),(f+1,x,y)])
         for nxt in options:
             level,nx,ny=nxt
-            if level in SITES and 0<=nx<WIDTH and 0<=ny<HEIGHT and TILES[ny][nx]!='#' and nxt not in previous:
+            if (level in SITES and 0 <= nx < WIDTH and 0 <= ny < HEIGHT and TILES[ny][nx] != '#'
+                    and (nx, ny) not in obstacles(level, version) and nxt not in previous):
                 previous[nxt]=cell
                 queue.append(nxt)
     raise ValueError('两个地点之间没有可通行的路线。')
 
 
-def route(start,end):
+def route(start,end,version=MAP_VERSION):
     def key(p):
         return p['floor'],p['x'],p['y']
-    return [point(cell) for cell in _path(key(start),key(end))]
+    return [point(cell) for cell in _path(key(start),key(end),version)]
 
 
 def encounters(routes):
@@ -109,7 +124,7 @@ def encounters(routes):
                 yield *pair,tick,point((f,x,y))
 
 
-def arrive(name, place, occupied):
+def arrive(name, place, occupied, version=MAP_VERSION):
     """Reserve the closest free floor tile within the destination room.
 
     Doorways delimit rooms. For an open landing the search stays within three
@@ -128,7 +143,7 @@ def arrive(name, place, occupied):
         if distance == 3:
             continue
         for nx, ny in ((cx+1,cy),(cx-1,cy),(cx,cy+1),(cx,cy-1)):
-            if (nx, ny) in visited or TILES[ny][nx] != '.':
+            if (nx, ny) in visited or TILES[ny][nx] != '.' or (nx, ny) in obstacles(f, version):
                 continue
             visited.add((nx, ny))
             queue.append((nx, ny, distance+1))

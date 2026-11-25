@@ -1,5 +1,6 @@
+import { lampBench, lampRack, publicLamps } from "./workshop.js";
 import {EncounterView,witnessed} from "./encounter.js";
-import { updatePerspective, showSource, closingLetter } from "./perspective.js";
+import { updatePerspective, showSource, termDocuments } from "./perspective.js";
 import { SiloMap, portrait } from "./art.js";
 import { glyph, icon } from "./icons.js";
 const $ = (id) => document.getElementById(id);
@@ -325,7 +326,8 @@ function drawOrders() {
     root.append(b);
   }
   if (!state.orders.length) {
-    let text = "当前没有待签指令。";
+    let text = state.mode === "shift" && state.liveModel === false
+      ? "本机模型未启用，可查阅本班记录，或新开十天任期。" : "当前没有待签指令。";
     if (state.mode === "campaign" && state.minute >= 18 * 60)
       text = "本日交班已结算。可查阅值班记录，或推进至次日。";
     if (state.mode === "shift" && state.nextShift && !ended()) {
@@ -364,11 +366,17 @@ function showOutcome() {
   const title = el("h3", "outcome-title");
   title.append(glyph("flag"), document.createTextNode(out.title));
   body.append(title, el("p", "outcome-copy", out.text));
-  const witness = closingLetter(state.inbox, state.day);
-  if (witness) {
-    const letter = el("blockquote", "brief-paper");
-    letter.append(el("p", "", witness.text), el("footer", "", `第${witness.day}天 ${witness.time}　${witness.from} 致市长`));
-    body.append(letter);
+  const [latest, ...related] = termDocuments(state);
+  if (latest) body.append(objectRecord(latest));
+  if (related.length) {
+    const file = el("details", "closing-documents");
+    file.append(el("summary", "", "翻阅本届留档"));
+    for (const item of related) {
+      const record = objectRecord(item);
+      showSource(record, item, state.events);
+      file.append(record);
+    }
+    body.append(file);
   }
   const actions = el("div", "dialog-actions");
   actions.append(
@@ -385,7 +393,7 @@ function showOutcome() {
 }
 function controls() {
   if (!state) return;
-  const over = ended();
+  const over = ended() || (state.mode === "shift" && state.liveModel === false);
   $("save").disabled = pending;
   $("first-rollcall").disabled=pending||over;
   $("entry-skip").disabled=pending;
@@ -532,6 +540,41 @@ function unfollow() {
   drawFollow();
   drawRecords();
 }
+async function openNotebook(name) {
+  showDialog(name + "的随身簿");
+  const page = el("section", "resident-notebook");
+  const pendingText = el("p", "", "正在翻阅……");
+  page.append(pendingText);
+  body.append(page);
+  try {
+    const query = new URLSearchParams({name, revision: String(state.revision)});
+    const response = await fetch("/api/notebook?" + query, {cache:"no-store"});
+    const book = await response.json();
+    if (!response.ok) throw Error(book.error || "随身簿暂时打不开。");
+    const facts = ["精力 " + book.energy];
+    if (book.debt !== null) facts.push("欠休 " + book.debt + " 班");
+    page.replaceChildren();
+    if (book.priority) page.append(el("p", "book-priority", book.priority));
+    page.append(el("p", "book-facts", facts.join("　")));
+    const list = el("div", "book-entries");
+    page.append(list);
+    if (!book.entries.length) list.append(el("p", "empty", "这本簿子还没有记下事情。"));
+    let count = 0;
+    function more() {
+      const rows = book.entries.slice(count, count + 8);
+      for (const row of rows) {
+        const article = el("article", "book-entry");
+        article.append(el("small", "", `第${row.day}天 ${row.time}　${row.basis}`), el("p", "", row.text));
+        list.append(article);
+      }
+      count += rows.length;
+      loadOlder.hidden = count >= book.entries.length;
+    }
+    const loadOlder = button("翻到前页", "small-quiet", more);
+    page.append(loadOlder);
+    more();
+  } catch (err) {pendingText.textContent = err.message;}
+}
 function drawFollow() {
   const monitor = document.querySelector(".monitor");
   monitor.querySelector(".follow-bar")?.remove();
@@ -557,7 +600,14 @@ function drawFollow() {
   mail.setAttribute("data-world", "");
   mail.disabled = pending || ended();
   const close = button("结束跟随", "small-quiet", unfollow);
-  row.append(portrait(p.name), details, mail, close);
+  row.append(portrait(p.name), details);
+  if (state.perspective === "observer") {
+    const notebook = button("随身簿", "small-quiet", () => openNotebook(p.name));
+    notebook.setAttribute("data-busy", "");
+    notebook.disabled = pending;
+    row.append(notebook);
+  }
+  row.append(mail, close);
   monitor.querySelector(".timebar").after(row);
 }
 $("roster").addEventListener("click", () => {
@@ -771,6 +821,40 @@ function compose(kind, recipient = "") {
   text.required = true;
   text.maxLength = 2000;
   text.rows = 4;
+  let routeMail;
+  if (isMail && state.mode === "campaign") {
+    const fold = el("details", "mail-forward");
+    fold.append(el("summary", "", "托收件人转达"));
+    const destination = el("select");
+    const timing = el("select");
+    function listRecipients() {
+      const previous = destination.value;
+      destination.replaceChildren(new Option("选择转交给谁", ""));
+      for (const p of state.people.filter((p) => p.name !== select.value)) {
+        destination.add(new Option(p.name + " · " + p.role, p.name));
+      }
+      if (previous !== select.value) destination.value = previous;
+    }
+    listRecipients();
+    for (const [caption, prefix] of [["不指定时刻", ""], ["今天中午前", "在今天中午前"],
+      ["今天交班前", "在今天晚班交接前"], ["明天中午前", "在明天中午前"]]) {
+      timing.add(new Option(caption, prefix));
+    }
+    select.addEventListener("change", listRecipients);
+    fold.append(label("转交给", destination), label("投信期限", timing));
+    f.append(fold);
+    routeMail = () => {
+      if (!fold.open) return "";
+      if (!destination.value) {
+        destination.setCustomValidity("请选择一个人，或收起转达栏直接写私信。");
+        destination.reportValidity();
+        return null;
+      }
+      return "请" + timing.value + "替我转告" + destination.value + "：";
+    };
+    destination.onchange = () => destination.setCustomValidity("");
+    fold.ontoggle = () => destination.setCustomValidity("");
+  }
   f.append(label(isMail ? "信件正文" : "通告正文", text));
   const actions = el("div", "dialog-actions");
   const submit = el(
@@ -791,9 +875,17 @@ function compose(kind, recipient = "") {
       text.reportValidity();
       return;
     }
+    const prefix = routeMail ? routeMail() : "";
+    if (prefix === null) return;
+    const message = prefix + text.value.trim();
+    if (message.length > 2000) {
+      text.setCustomValidity("含收件人和期限的原信最多 2000 字。");
+      text.reportValidity();
+      return;
+    }
     const success = await act(
       isMail
-        ? { type: "letter", to: select.value, text: text.value.trim() }
+        ? { type: "letter", to: select.value, text: message }
         : { type: "notice", text: text.value.trim(), postedAt: boardSite?.value },
       { close: true, message: isMail ? "私信已寄出。" : "市长通告已张贴。" },
     );
@@ -808,7 +900,109 @@ function compose(kind, recipient = "") {
 }
 $("notice").onclick = () => compose("notice");
 $("letter").onclick = () => compose("letter");
+let lampToLocate = null;
+function locateLamp(kind, source) {
+  dialog.close();
+  document.querySelector('#floor-switch [data-floor="1"]')?.click();
+  const object = document.querySelector('[data-object="' + kind + '"]');
+  if (!object) return;
+  lampToLocate = { kind, source, revision: state.revision };
+  object.dataset.located = "";
+  object.addEventListener(
+    "blur",
+    () => {
+      delete object.dataset.located;
+    },
+    { once: true },
+  );
+  object.scrollIntoView({
+    block: "nearest",
+    inline: "center",
+    behavior: "instant",
+  });
+  object.focus({ preventScroll: true });
+}
+function inspectLamps(kind) {
+  const atBench = kind === "bench-lamps";
+  const lamps = publicLamps(state.environment).filter(
+    (lamp) => !atBench || lamp.place === lampBench,
+  );
+  showDialog(atBench ? "检修台上的手灯" : "工具间公用灯架");
+  if (!lamps.length) {
+    body.append(el("p", "dialog-hint", "架钩空着，没有带签的手灯。"));
+    return;
+  }
+  const selectedSlip =
+    lampToLocate?.kind === kind && lampToLocate.revision === state.revision
+      ? lampToLocate.source
+      : null;
+  lampToLocate = null;
+  // A slip may link to a public shop-floor action. Private mail and the earlier
+  // conversation that led to a repair are not part of this physical record.
+  const publicAction = (source) =>
+    source
+      ? state.events.find((e) => e.id === source && e.kind === "action")
+      : null;
+  const when = (day) => (Number.isInteger(day) ? "第 " + day + " 天　" : "");
+  for (const [index, lamp] of lamps.entries()) {
+    const made = publicAction(lamp.source),
+      tested = publicAction(lamp.lastUse?.source);
+    const slip = el("details", "lamp-slip");
+    slip.open = selectedSlip ? lamp.source === selectedSlip : index === 0;
+    const title = el(
+      "summary",
+      "",
+      lamp.makers ? lamp.makers + "修的手灯" : "手灯",
+    );
+    if (lamp.source) title.append(el("small", "", "挂架记录 " + lamp.source));
+    slip.append(title);
+    const record = el("ol", "lamp-history");
+    const entry = (day, text) => record.append(el("li", "", when(day) + text));
+    entry(
+      lamp.madeDay ?? made?.day,
+      lamp.makers ? "两人在工具间签名挂架。" : "工具间挂架。",
+    );
+    if (lamp.place === lampBench) {
+      if (Number.isInteger(lamp.movedDay))
+        entry(lamp.movedDay, "从工具间移到下层检修台。");
+      else entry(null, "现放在下层检修台。");
+    } else if (lamp.place === lampRack) entry(null, "现挂在下层工具间。");
+    else if (lamp.place) entry(null, "现放在" + lamp.place + "。");
+    if (lamp.lastUse) {
+      const day = lamp.lastUse.day ?? tested?.day;
+      if (lamp.lastUse.job)
+        entry(
+          day,
+          (tested?.from || "") +
+            "在" +
+            (tested?.place || lampBench) +
+            "用它复测" +
+            lamp.lastUse.job +
+            "。",
+        );
+      else if (tested)
+        entry(day, (tested.place ? tested.place + " · " : "") + tested.text);
+      else if (day) entry(day, "记有一次验收。");
+    }
+    slip.append(record);
+    if (lamp.place === lampBench) {
+      const other = atBench ? "lamp-rack" : "bench-lamps";
+      slip.append(
+        button(
+          atBench ? "定位工具间架签" : "定位检修台实物",
+          "small-quiet",
+          () => locateLamp(other, lamp.source),
+        ),
+      );
+    }
+    body.append(slip);
+  }
+}
 scene.onInspect=(kind,floor)=>{
+  if (kind === "lamp-rack" || kind === "bench-lamps") {
+    inspectLamps(kind);
+    return;
+  }
   const env=state.environment;if(!env)return;
   if(kind==="water"){
     showDialog("灌溉明渠 · 水尺");
@@ -840,7 +1034,7 @@ function newGame(initial = "shift") {
   if (pending) return;
   if(!$("entry").hidden)dismissEntry();
   showDialog("新开局");
-  let mode = initial;
+  let mode = state.liveModel === false ? "campaign" : initial;
   const f = el("form"),
     options = el("div", "radio-line");
   const choices = [
@@ -861,10 +1055,11 @@ function newGame(initial = "shift") {
   for (const [value, title, detail] of choices) {
     const choice = button(title, "", () => setMode(value));
     choice.dataset.mode = value;
-    choice.append(el("span", "", detail));
+    if (value === "shift" && state.liveModel === false) choice.disabled = true;
+    choice.append(el("span", "", choice.disabled ? "需要本机 Qwen 模型环境" : detail));
     options.append(choice);
   }
-  setMode(initial);
+  setMode(mode);
   f.append(options, openingField);
   const seed = el("input");
   seed.type = "number";

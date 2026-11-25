@@ -47,3 +47,25 @@ class RelaunchTests(unittest.TestCase):
                 server.terminate()
                 server.wait(timeout=4)
                 server.stdout.close()
+
+    def test_offline_launcher_offers_ten_playable_days_without_importing_model_libraries(self):
+        import urllib.request
+        with tempfile.TemporaryDirectory() as folder:
+            cmd = [sys.executable, str(Path(__file__).with_name('pixel_server.py')),
+                   '--offline', '--save', str(Path(folder)/'manual.json')]
+            server = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
+            try:
+                url = server.stdout.readline().strip()
+                self.assertTrue(url.startswith('http://127.0.0.1:'))
+                state = json.load(urlopen(url+'api/state', timeout=4))
+                self.assertEqual(state['mode'], 'campaign')
+                self.assertFalse(state['liveModel'])
+                while not state['outcome']:
+                    request = urllib.request.Request(url+'api/action', data=b'{"type":"advance","target":"day"}',
+                                                     headers={'Content-Type':'application/json'})
+                    state = json.load(urlopen(request, timeout=8))
+                self.assertEqual(state['day'],10)
+            finally:
+                server.terminate()
+                server.wait(timeout=4)
+                server.stdout.close()

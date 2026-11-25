@@ -501,6 +501,71 @@ class SocietyTests(unittest.TestCase):
         self.assertFalse(any(e['day'] == 2 and '接过周梨递来的' in e['text'] for e in late.data['log']))
         self.assertEqual(kept.dump(), Campaign.restore(kept.dump()).dump())
 
+    def test_directional_judgment_uses_the_senders_own_latest_evidence(self):
+        g = Campaign(18)
+        order(g, 'extend')
+        advance(g, 'day')
+        start = g.dump()
+        question = '还愿意把留种的豆荚托给阿岚吗？你上一次和他打交道后，为什么这么想？'
+        for result, expected in [('kept','亲手'),('warned','提前'),('missed','没见到人')]:
+            with self.subTest(result=result):
+                branch = Campaign.restore(start)
+                if result != 'warned':
+                    order(branch, 'one')
+                until(branch,2,16)
+                if result == 'missed':
+                    order(branch,'extend')
+                until(branch,2,20)
+                before = branch.dump()
+                for n in ('周梨','江柏'):
+                    branch.act(dict(type='letter',to=n,text=question))
+                branch.responder = lambda *_: '社区的粮食安全。'
+                advance(branch)
+                ours, other = branch.snapshot()['inbox'][-2:]
+                self.assertEqual(ours['backend'],'本人记录')
+                self.assertIn(expected,ours['text'])
+                own_sources = {m['source'] for m in before['people']['周梨']['memory']}
+                self.assertIn(ours['because'],own_sources)
+                self.assertEqual(ours['because'], next(m['source'] for m in reversed(before['people']['周梨']['memory'])
+                    if m['tag']=={'kept':'exchange','warned':'meal_decline','missed':'waited_exchange'}[result]))
+                self.assertIn('没有',other['text'])
+                self.assertNotIn('豆荚交给',other['text'])
+                if result != 'kept':
+                    self.assertEqual(branch.people['周梨']['trust'].get('阿岚',48),48)
+                if result == 'missed':
+                    self.assertNotIn('检修台',ours['text'])
+
+    def test_custody_decision_and_future_tool_question_share_local_sources(self):
+        g = Campaign(1)
+        advance(g,'day')
+        for attended in (True,False):
+            branch = Campaign.restore(g.dump())
+            if not attended:
+                order(branch,'one')
+            until(branch,2,16)
+            branch.act(dict(type='letter',to='唐梅',text='下次你愿意把校准扳手借给林禾吗？凭什么这么判断？'))
+            advance(branch)
+            reply=branch.snapshot()['inbox'][-1]
+            self.assertEqual(reply['backend'],'本人记录')
+            self.assertIn('副本',reply['text'])
+            self.assertIn('工具',reply['text'])
+            self.assertNotIn('已经借',reply['text'])
+            self.assertEqual(branch.data['custody']['status']=='delivered',attended)
+
+    def test_worker_who_saw_a_return_can_choose_that_person_for_a_different_task(self):
+        g = Campaign(11)
+        for _ in range(2):
+            order(g,'extend')
+            advance(g,'day')
+        order(g,'extend')
+        until(g,3,16)
+        source=g.data['custody']['proof']
+        relay=next(e for e in g.data['log'] if e.get('selectionSource')==source)
+        self.assertEqual((relay['from'],relay['to']),('晚班领班','唐梅'))
+        self.assertIn('林禾',relay['text'])
+        self.assertIn('替一班',relay['text'])
+        self.assertTrue(any(m['source']==source for m in g.people[relay['from']]['memory']))
+
     def test_accepted_dinner_reserves_the_slot_against_a_second_date(self):
         g = Campaign(1)
         until(g, 1, 18)

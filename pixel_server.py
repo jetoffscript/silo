@@ -1,6 +1,7 @@
 """Local browser game launcher. One serialized world per process."""
 import argparse
 import fcntl
+from importlib.util import find_spec
 import time
 from copy import deepcopy
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -10,14 +11,16 @@ from pathlib import Path
 import secrets
 import threading
 from tempfile import NamedTemporaryFile
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
+from http_model import ChatEndpoint
 from inference import load_responder
 from pixel_game import ROOT, Shift, ROSTER
 from pixel_perspective import mayor_view
 from pixel_mail import compose
 from pixel_campaign import Campaign
+from pixel_notebook import resident_notebook
 
 
 class StaleWindow(ValueError):
@@ -26,10 +29,10 @@ class StaleWindow(ValueError):
 
 class Residents:
     """Keep MLX loading and generation on a single worker thread."""
-    def __init__(self):
+    def __init__(self, endpoint=None):
         from concurrent.futures import ThreadPoolExecutor
         self.worker = ThreadPoolExecutor(max_workers=1)
-        self.model = None
+        self.model = endpoint
 
     def generate(self, messages, seed=None):
         if self.model is None:
@@ -63,10 +66,12 @@ def write_checkpoint(path, data):
 
 
 class Session:
-    def __init__(self, path):
+    def __init__(self, path, offline=False, endpoint=None):
         self.path = path
-        self.model = Residents()
-        self.world = Shift(2010, self.model)
+        self.live_model = not offline
+        self.model = Residents(endpoint) if self.live_model else None
+        self.model_label = "模型 API · " + endpoint.model if endpoint else "本机模型"
+        self.world = Shift(2010, self.model) if self.live_model else Campaign(18, opening='routine')
         self.rev = 0
         self.last = None
         self.perspective = "observer"
@@ -102,7 +107,20 @@ class Session:
             snapshot['environment'] = None
         if self.perspective == 'mayor':
             snapshot = mayor_view(snapshot)
-        return dict(snapshot, resumed=self.resumed, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
+        if self.live_model and snapshot['mode'] == 'shift' and self.model_label != "本机模型":
+            snapshot['backend'] = self.model_label
+        if not self.live_model and snapshot['mode'] == 'shift':
+            snapshot.update(orders=[], backend='本机模型未启用')
+        return dict(snapshot, liveModel=self.live_model, resumed=self.resumed, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
+
+    def notebook(self, name, revision):
+        if self.perspective != 'observer':
+            raise PermissionError('居民的随身簿仅在自由旁听时可以翻阅。')
+        if revision != self.rev:
+            raise StaleWindow('现场已更新，重新打开随身簿可查看最新记录。')
+        if name not in ROSTER:
+            raise ValueError('没有这位居民。')
+        return resident_notebook(self.world, name)
 
     def restore(self, data):
         if data['mode']=='shift':
@@ -111,8 +129,9 @@ class Session:
         return self.attach_residents(result)
 
     def attach_residents(self, world):
-        world.responder = self.model.private_reply
+        world.responder = self.model.private_reply if self.live_model else None
         world.decider = getattr(self.model, 'delegation_choice', None)
+        world.model_label = self.model_label
         return world
 
     def dump(self):
@@ -151,6 +170,8 @@ class Session:
             if cmd.get('mode')=='campaign':
                 self.world = self.attach_residents(Campaign(seed, opening=cmd.get('opening', 'seed')))
             elif cmd.get('mode')=='shift':
+                if not self.live_model:
+                    raise ValueError('首班排班需要本机模型。十天任期可以直接游玩。')
                 self.world=Shift(seed,self.model)
             else:
                 raise ValueError('未知开局。')
@@ -161,6 +182,8 @@ class Session:
                 raise ValueError('还没有存档。')
             self.world=self.restore(json.loads(self.path.read_text(encoding='utf-8')))
         elif kind in ('order','advance','letter','notice'):
+            if not self.live_model and isinstance(self.world, Shift):
+                raise ValueError('这份首班存档使用本机模型。可查阅原记录，或新开十天任期。')
             try:
                 self.world.act(cmd)
             except Exception:
@@ -181,7 +204,7 @@ class Session:
         return self.state()
 
 
-def serve(port, path, launch):
+def serve(port, path, launch, offline=False, endpoint=None):
     path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     # Two launcher windows must never fork the same automatic checkpoint.
@@ -207,11 +230,11 @@ def serve(port, path, launch):
         lease.seek(0)
         lease.truncate()
         lease.flush()
-        _serve(port, path, launch, lease, preferred)
+        _serve(port, path, launch, lease, preferred, offline, endpoint)
 
 
-def _serve(port, path, launch, lease, preferred):
-    session=Session(path)
+def _serve(port, path, launch, lease, preferred, offline, endpoint):
+    session=Session(path, offline=offline or (endpoint is None and find_spec('mlx_lm') is None), endpoint=endpoint)
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self,*args,**kwargs):
             super().__init__(*args,directory=str(ROOT/'pixel_web'),**kwargs)
@@ -226,7 +249,20 @@ def _serve(port, path, launch, lease, preferred):
             self.wfile.write(body)
 
         def do_GET(self):
-            if urlsplit(self.path).path=='/api/state':
+            url = urlsplit(self.path)
+            if url.path == '/api/notebook':
+                params = parse_qs(url.query)
+                try:
+                    with session.lock:
+                        data = session.notebook(params['name'][0], int(params['revision'][0]))
+                    return self.reply(200, data)
+                except PermissionError as error:
+                    return self.reply(403, {'error':str(error)})
+                except StaleWindow as error:
+                    return self.reply(409, {'error':str(error)})
+                except (KeyError, ValueError) as error:
+                    return self.reply(400, {'error':str(error)})
+            if url.path=='/api/state':
                 with session.lock:
                     self.reply(200,session.state())
             else:
@@ -279,6 +315,15 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,default=0)
     parser.add_argument('--open',action='store_true')
+    parser.add_argument('--offline', action='store_true', help='使用居民规则运行十天任期，无需模型依赖')
     parser.add_argument('--save',type=Path,default=ROOT/'runs/pixel-game/save.json')
+    parser.add_argument('--api-base', help='聊天模型服务基址，例如 http://127.0.0.1:8080/v1')
+    parser.add_argument('--api-model', help='模型服务端公布的名称；密钥可写入 SILO_API_KEY')
     args=parser.parse_args()
-    serve(args.port,args.save,args.open)
+    if bool(args.api_base) != bool(args.api_model) or (args.api_base and args.offline):
+        parser.error('模型服务需同时指定 --api-base 和 --api-model，并关闭 --offline。')
+    try:
+        endpoint = ChatEndpoint(args.api_base, args.api_model, os.getenv('SILO_API_KEY')) if args.api_base else None
+    except ValueError as error:
+        parser.error(str(error))
+    serve(args.port,args.save,args.open,args.offline,endpoint)

@@ -1,0 +1,33 @@
+"""Read a single resident's own records, preserving when and how each arrived."""
+from pixel_campaign import Campaign
+
+
+def resident_notebook(world, name):
+    if isinstance(world, Campaign):
+        person = world.people[name]
+        events = {entry['id']: entry for entry in world.data['log']}
+        entries = []
+        seen = set()
+        for note in reversed(person['memory']):
+            if note['source'] in seen:
+                continue
+            original = events.get(note['source'])
+            if not original:
+                continue
+            seen.add(note['source'])
+            # Old notebooks recorded the publication time but not the reader's visit.
+            time = note.get('time', '' if original['kind'] == 'notice' else original['time'])
+            entries.append(dict(day=note['day'], time=time, basis=note['basis'],
+                                text=note['text'], source=note['source']))
+        entries.sort(key=lambda row: (row['day'], row['time']), reverse=True)
+        priority, energy, debt = person['priority'], person['energy'], person['debt']
+    else:
+        person = world.game.world.people[name]
+        entries = []
+        for e in reversed(world.events):
+            if name not in (e['from'], e['to']):
+                continue
+            basis = '本人来往' if e['kind'] in ('letter', 'report') else '现场动作'
+            entries.append(dict(e, basis=basis, source=e['id']))
+        priority, energy, debt = person.priority, person.energy, None
+    return dict(name=name, priority=priority, energy=energy, debt=debt, entries=entries)

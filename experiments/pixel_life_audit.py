@@ -11,10 +11,15 @@ from pixel_space import STAIR
 
 def check_routes(state):
     floors = {level['floor']:level['tiles'] for level in state['map']['floors']}
+    blocked = {level['floor']: {tuple(point) for point in level.get('obstacles', ())}
+               for level in state['map']['floors']}
     for person in state['people']:
         walk = person['route']
         if not walk or walk[-1] != person['position']:
             raise ValueError(f"{person['name']}路线未到实际落脚点")
+        for p in walk:
+            if (p['x'], p['y']) in blocked[p['floor']]:
+                raise ValueError(f"{person['name']}走进了家具 {p}")
         for a,b in zip(walk,walk[1:]):
             distance = sum(abs(a[k]-b[k]) for k in ('floor','x','y'))
             if distance != 1 or floors[b['floor']][b['y']][b['x']] == '#':

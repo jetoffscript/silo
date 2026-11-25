@@ -1551,3 +1551,43 @@ form button[type="submit"],
   padding: .25rem;
 }
 .floor-controls button.stair-origin b{outline:1px solid #bba976;outline-offset:2px}.floor-controls button.stair-goal b{color:#f1cd86;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:2px}
+
+.lamp-slip {
+  border-left: 2px solid #b19a68;
+  background: #30372d;
+  padding: 11px 13px;
+  margin-bottom: 8px;
+}
+.lamp-slip summary { cursor: pointer; color: #ebd9ab; font-weight: 600; }
+.lamp-slip summary small { display: inline-block; margin-left: .7em; font: 12px var(--mono); color: #b1bba7; }
+.lamp-history { list-style: none; padding: 0; margin: 10px 0 6px; }
+.lamp-history li { padding: 3px 0; line-height: 1.65; }
+.lamp-slip button { margin-top: 6px; }
+.closing-documents {
+  margin: .65rem 0;
+}
+.closing-documents summary {
+  cursor: pointer;
+  padding: .4rem 0;
+  color: #d4c79e;
+}
+.map-object[data-located] { outline: 2px solid #e8c67e; outline-offset: 1px; background: #e7cd8d15; }
+.book-priority { font-weight: 600; color: #e0d3aa; }
+.book-facts,.book-entry small { font-size: .8rem; color: var(--muted); }
+.book-entry { padding: .55rem 0; border-top: 1px solid #434a3f; }
+.book-entry p { margin: .2rem 0 0; line-height: 1.65; }
+.mail-forward { margin: .25rem 0; }
+.mail-forward summary { cursor: pointer; padding: .35rem 0; color: #cfbf92; }
+
+/* Keep the two optional nameplates on opposite shoulders during a pass. */
+.resident-hit[data-passing-side="left"]::after {
+  left: auto;
+  right: 105%;
+  bottom: 45%;
+  transform: none;
+}
+.resident-hit[data-passing-side="right"]::after {
+  left: 105%;
+  bottom: 8%;
+  transform: none;
+}

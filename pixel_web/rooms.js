@@ -1,6 +1,11 @@
 // Twenty-pixel tiles leave enough space for the doors, paths and individual tools
 // to read in a single overview. Room furnishings sit along the service walls.
-import { lampBench, publicLamps, paintLampRack, paintBenchLamps } from "./workshop.js";
+import {
+  lampBench,
+  publicLamps,
+  paintLampRack,
+  paintBenchLamps,
+} from "./workshop.js";
 import { painter, random } from "./sprites.js";
 import {
   shaftWorkshop,
@@ -1068,22 +1073,31 @@ export function environmentLayer(data, width, height, env) {
   canvas.height = height * TILE;
   const g = painter(canvas),
     objects = [];
+  if (data.floor === 1) {
+    const lamps = publicLamps(env);
+    const tools = data.sites.find((s) => s.name === "机械部工具间");
+    if (tools) {
+      const room = roomAt(tools, data.tiles);
+      const width = (room.right - room.left + 1) * TILE - 12;
+      objects.push(
+        paintLampRack(
+          g,
+          room.left * TILE + 6,
+          room.top * TILE + 6,
+          width,
+          lamps,
+        ),
+      );
+    }
+    const bench = data.sites.find((s) => s.name === lampBench);
+    const onBench = lamps.filter((lamp) => lamp.place === lampBench);
+    if (bench && onBench.length)
+      objects.push(paintBenchLamps(g, bench, TILE, onBench));
+  }
   if (!env) {
     const site = data.sites.find((s) => s.name.endsWith("换班板"));
     if (site) board(g, site.x * TILE - 2, (site.y - 1) * TILE + 4);
     return { canvas, objects };
-  }
-  if (data.floor === 1) {
-    const lamps = publicLamps(env);
-    const tools = data.sites.find(s => s.name === "机械部工具间");
-    if (tools) {
-      const room = roomAt(tools, data.tiles);
-      const width = (room.right - room.left + 1) * TILE - 12;
-      objects.push(paintLampRack(g,room.left*TILE+6,room.top*TILE+6,width,lamps));
-    }
-    const bench = data.sites.find(s => s.name === lampBench);
-    const onBench = lamps.filter(lamp => lamp.place === lampBench);
-    if (bench && onBench.length) objects.push(paintBenchLamps(g,bench,TILE,onBench));
   }
   if (
     data.floor === 2 &&

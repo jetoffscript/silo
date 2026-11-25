@@ -49,8 +49,16 @@ export function showSource(content, event, events) {
 }
 
 export function closingLetter(inbox, day) {
-  // The city's last meter reading is already an addressed, signed document.
   return inbox.findLast((event) => event.day === day &&
     event.kind === "letter" && event.to === "市长" &&
-    /^水表还剩\d+格/.test(event.text));
+    (Number.isInteger(event.meter) || /^水表还剩\d+格|晚班旁通已接上，实测蓄水\d+格/.test(event.text)));
+}
+
+export function termDocuments(state) {
+  const water = closingLetter(state.inbox, state.day);
+  const civic = state.board.findLast((e) =>
+    ["resolution", "withdraw", "petition", "local_petition"].includes(e.tag));
+  const resident = state.inbox.findLast((e) => e.id !== water?.id &&
+    (["lamp_test", "cover_report"].includes(e.tag) || /^完成一小时清滤/.test(e.text)));
+  return [water, civic, resident].filter(Boolean);
 }

@@ -116,8 +116,18 @@ export function personSprite(
     ink = "#242b24",
     pants = tint(shirt, 0.7),
     shoe = "#373a2f",
-    arm = pose === 3 ? -2 : 0;
-  const r = (x, y, w, hh, col) => g.r(x, y, w, hh, col);
+    passing = gesture === "pass",
+    arm = pose === 3 || passing ? -2 : 0;
+  function r(x, y, w, height, color) {
+    if (passing && y < -7) {
+      // Feet stay planted on their real lane. Turn the shoulders, draw the
+      // carried tool close and lead with the head when slipping past someone.
+      const left = x < -3 ? x + 1 : x;
+      const right = x + w > 4 ? x + w - 1 : x + w;
+      const lean = y < body ? 2 : 0;
+      g.r(left + lean, y, Math.max(1, right - left), height, color);
+    } else g.r(x, y, w, height, color);
+  }
   // Each pose preserves one solid outline so a moving worker reads over busy gear.
   r(-4, -8, 9, 6, ink);
   r(-4, -7, 4, 6, pants);
