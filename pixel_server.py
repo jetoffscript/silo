@@ -1,5 +1,7 @@
 """Local browser game launcher. One serialized world per process."""
 import argparse
+import fcntl
+import time
 from copy import deepcopy
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -173,6 +175,31 @@ class Session:
 
 
 def serve(port, path, launch):
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Two launcher windows must never fork the same automatic checkpoint.
+    owner = path.with_name(path.name + '.server')
+    with owner.open('a+',encoding='ascii') as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            for _ in range(20):
+                lease.seek(0)
+                existing = lease.read().strip()
+                if existing.isdigit() and 0 < int(existing) <= 65535:
+                    url = f'http://127.0.0.1:{existing}/'
+                    print(f'这个地堡已在运行：{url}', flush=True)
+                    if launch:
+                        webbrowser.open(url)
+                    return
+                time.sleep(.05)
+            raise SystemExit('地堡正在启动，请稍后重试。')
+        lease.seek(0)
+        lease.truncate()
+        _serve(port, path, launch, lease)
+
+
+def _serve(port, path, launch, lease):
     session=Session(path)
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self,*args,**kwargs):
@@ -222,6 +249,8 @@ def serve(port, path, launch):
 
     server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
     url=f'http://127.0.0.1:{server.server_port}/'
+    lease.write(str(server.server_port))
+    lease.flush()
     print(url,flush=True)
     if launch:
         webbrowser.open(url)
