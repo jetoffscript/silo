@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import threading
+from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 import webbrowser
 
@@ -43,6 +44,19 @@ class Residents:
         return compose(self, name, letter, context)
 
 
+def write_checkpoint(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as out:
+        temp = Path(out.name)
+        try:
+            json.dump(data, out, ensure_ascii=False, separators=(',', ':'))
+            out.flush()
+            os.fsync(out.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
 class Session:
     def __init__(self, path):
         self.path = path
@@ -52,12 +66,24 @@ class Session:
         self.last = None
         self.perspective = "observer"
         self.lock = threading.Lock()
+        self.recovery = path.with_name(path.stem + '.current.json')
+        self.resumed = False
+        if self.recovery.is_file():
+            try:
+                data = json.loads(self.recovery.read_text(encoding='utf-8'))
+                self.world = self.restore(data)
+                self.rev = data.get('revision', 0)
+                self.last = data.get('lastRequest')
+                self.perspective = data.get('perspective', 'observer')
+                self.resumed = True
+            except (KeyError, OSError, TypeError, ValueError, AttributeError) as error:
+                print(f'自动现场无法读取，可从游戏里读取手动存档。{error}', flush=True)
 
     def state(self):
         snapshot = self.world.snapshot()
         if self.perspective == 'mayor':
             snapshot = mayor_view(snapshot)
-        return dict(snapshot, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
+        return dict(snapshot, resumed=self.resumed, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
 
     def restore(self, data):
         if data['mode']=='shift':
@@ -86,6 +112,8 @@ class Session:
                 raise ValueError('请选择一位居民。')
         if kind=='advance' and cmd.get('target') not in ('shift','day','step'):
             raise ValueError('请选择推进目标。')
+        before = deepcopy(self.dump())
+        old_perspective = self.perspective
         if kind == 'perspective':
             value = cmd.get('value')
             if value not in ('observer', 'mayor'):
@@ -104,23 +132,12 @@ class Session:
             else:
                 raise ValueError('未知开局。')
         elif kind=='save':
-            self.path.parent.mkdir(parents=True,exist_ok=True)
-            from tempfile import NamedTemporaryFile
-            with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.path.parent, delete=False) as out:
-                temp=Path(out.name)
-                try:
-                    json.dump(self.dump(),out,ensure_ascii=False)
-                    out.flush()
-                    os.fsync(out.fileno())
-                    os.replace(temp,self.path)
-                finally:
-                    temp.unlink(missing_ok=True)
+            write_checkpoint(self.path, self.dump())
         elif kind=='load':
             if not self.path.is_file():
                 raise ValueError('还没有存档。')
             self.world=self.restore(json.loads(self.path.read_text(encoding='utf-8')))
         elif kind in ('order','advance','letter','notice'):
-            before=deepcopy(self.dump())
             try:
                 self.world.act(cmd)
             except Exception:
@@ -128,6 +145,14 @@ class Session:
                 raise
         else:
             raise ValueError('未知操作。')
+        if kind != 'save':
+            try:
+                current = dict(self.dump(), revision=self.rev + 1, lastRequest=cmd, perspective=self.perspective)
+                write_checkpoint(self.recovery, current)
+            except (OSError, TypeError, ValueError):
+                self.world = self.restore(before)
+                self.perspective = old_perspective
+                raise
         self.rev+=1
         self.last=cmd
         return self.state()

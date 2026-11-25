@@ -76,3 +76,17 @@ class PixelShiftTests(unittest.TestCase):
                 self.assertIn('市长',(event['from'],event['to']))
         restored = self.s.action({'type':'perspective','value':'observer'})
         self.assertEqual(original['events'],restored['events'])
+
+    def test_relaunch_recovers_live_state_and_keeps_manual_fork(self):
+        self.s.action(dict(type='save'))
+        self.s.action(dict(type='notice',text='现场已张贴。'))
+        command = dict(type='perspective',value='mayor',requestId='view1',expectedRevision=self.s.rev)
+        old = self.s.action(command)
+        reopened = Session(self.s.path)
+        self.assertTrue(reopened.state()['resumed'])
+        self.assertEqual(reopened.action(command)['revision'],old['revision'])
+        self.assertEqual(reopened.state()['perspective'],'mayor')
+        self.assertIn('现场已张贴。',[e['text'] for e in reopened.state()['board']])
+        fork = reopened.action(dict(type='load'))
+        self.assertFalse(fork['board'])
+        self.assertEqual(fork['time'],'08:13')
