@@ -6,6 +6,7 @@ from pathlib import Path
 from checkpoint import restore_data, snapshot
 from game import Game
 from world import ROSTER
+from pixel_space import layout, position, route
 from term import ONE, THREE
 
 ROOT = Path(__file__).resolve().parent
@@ -20,6 +21,7 @@ class Shift:
         self.game.decision_seed = seed
         self.events = saved['events'] if saved else []
         self.readers = saved['readers'] if saved else {}
+        self.routes = saved.get('routes', {}) if saved else {}
         if not saved:
             for mail in self.game.mayor_mail:
                 self.record('report' if mail['to'] == '市长' else 'letter', mail['from'], mail['to'], mail['text'], mail['time'])
@@ -56,6 +58,7 @@ class Shift:
 
     def act(self, cmd):
         g = self.game
+        origins = {n:position(n,p.location) for n,p in g.world.people.items()}
         kind = cmd['type']
         if g.term.closed:
             raise ValueError('本班点名已完成，可读档重玩或开启十天任期。')
@@ -85,9 +88,10 @@ class Shift:
         else:
             raise ValueError('当前无法办理这个动作。')
         self.collect()
+        self.routes = {n:route(origins[n],position(n,p.location)) for n,p in g.world.people.items()}
 
     def dump(self):
-        return dict(game=snapshot(self.game),events=self.events,readers=self.readers)
+        return dict(game=snapshot(self.game),events=self.events,readers=self.readers,routes=self.routes)
 
     def snapshot(self):
         g=self.game
@@ -97,10 +101,11 @@ class Shift:
         for name,p in g.world.people.items():
             r=ROSTER[name]
             floor=next((f for word,f in [('中层',2),('农场',2),('下层',1),('机械',1),('上层',3)] if word in p.location),{'IT部':3,'机械部':1,'农场':2}[r['部门']])
-            people.append(dict(name=name,role=r['岗位'],dept=r['部门'],place=p.location,floor=floor,activity='在联班岗位值班' if name in g.term.arrived else '值守'+p.location))
+            anchor = position(name,p.location)
+            people.append(dict(position=anchor,route=self.routes.get(name,[anchor]),name=name,role=r['岗位'],dept=r['部门'],place=p.location,floor=floor,activity='在联班岗位值班' if name in g.term.arrived else '值守'+p.location))
         next_shift=None
         if g.term.command:
             _,d,_,hm=g.clock(g.term.start+4-g.minutes).split()
             hh,mm=map(int,hm.split(':'))
             next_shift=dict(day=int(d),minute=hh*60+mm)
-        return dict(mode='shift',seed=g.decision_seed,day=int(day),time=time,minute=h*60+m,people=people,events=list(self.events),inbox=[e for e in self.events if e['to']=='市长'],board=[e for e in self.events if e['kind']=='notice'],orders=[] if g.term.command else [dict(id='one',label=ONE),dict(id='three',label=THREE)],shiftComplete=g.term.closed,nextShift=next_shift,outcome=None,backend='本机 Qwen · 居民独立推理',briefing=g.reports[-1][1] if g.term.closed else '三层代表签下原约定：联合值班先试行一班，到点各部门可恢复原班。签发四分钟后点名。')
+        return dict(map=layout(),mode='shift',seed=g.decision_seed,day=int(day),time=time,minute=h*60+m,people=people,events=list(self.events),inbox=[e for e in self.events if e['to']=='市长'],board=[e for e in self.events if e['kind']=='notice'],orders=[] if g.term.command else [dict(id='one',label=ONE),dict(id='three',label=THREE)],shiftComplete=g.term.closed,nextShift=next_shift,outcome=None,backend='本机 Qwen · 居民独立推理',briefing=g.reports[-1][1] if g.term.closed else '三层代表签下原约定：联合值班先试行一班，到点各部门可恢复原班。签发四分钟后点名。')

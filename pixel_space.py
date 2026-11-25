@@ -1,0 +1,109 @@
+"""Walkable floor plans shared by simulation, renderer and encounter detection."""
+from collections import deque
+from functools import lru_cache
+from itertools import combinations
+
+WIDTH, HEIGHT = 28, 18
+STAIR = (14, 9)
+# Each floor opens onto a central east-west landing. Rooms have real doors.
+SITES = {
+    1: [('机械部',3,4),('机械部夜班室',8,4),('机械部工具间',18,4),('下层泵房',24,4),
+        ('下层工单室',3,14),('下层仪表间',8,14),('下层休息室',18,14),('下层库房',24,14),
+        ('下层换班板',12,9),('下层检修台',21,8),('主水表间',23,5)],
+    2: [('农场值班室',3,4),('农场门口',6,8),('中层水渠',18,4),('中层苗圃',24,4),
+        ('中层仓房',3,14),('中层种植区',8,14),('中层种子库',18,14),('中层值班室',24,14),
+        ('中层食堂',9,4),('中层联班交接台',17,9),('中层换班板',12,9)],
+    3: [('上层档案室',3,4),('上层登记台',8,4),('上层灯具间',18,4),('上层线路间',24,4),
+        ('上层文书室',3,14),('上层仓房',8,14),('上层接线台',18,14),('上层资料室',24,14),
+        ('上层换班板',12,9)],
+}
+ALIASES = {'下层工具间':'机械部工具间','联班交接台':'中层联班交接台','休息区':'下层休息室'}
+INDEX = {name:(f,x,y) for f, sites in SITES.items() for name,x,y in sites}
+
+
+def tiles():
+    cells = [['.']*WIDTH for _ in range(HEIGHT)]
+    for y, row in enumerate(cells):
+        for x in range(WIDTH):
+            if x in (0, WIDTH-1) or y in (0, HEIGHT-1):
+                row[x]='#'
+            elif y in (7,11):
+                row[x]='+' if x in (3,8,14,18,24) else '#'
+            elif (y<7 or y>11) and x in (6,12,16,21):
+                row[x]='#'
+    cells[9][14]='='
+    return tuple(''.join(row) for row in cells)
+
+
+TILES = tiles()
+
+
+def layout():
+    return {'width':WIDTH,'height':HEIGHT,'floors':[
+        {'floor':f,'tiles':list(TILES),'sites':[dict(name=n,x=x,y=y) for n,x,y in sites]}
+        for f,sites in SITES.items()]}
+
+
+def point(triple):
+    floor,x,y=triple
+    return dict(floor=floor,x=x,y=y)
+
+
+def position(name,place):
+    key=ALIASES.get(place,place)
+    if key not in INDEX:
+        from world import ROSTER
+        key=ROSTER[name]['地点']
+    return point(INDEX[key])
+
+
+@lru_cache(maxsize=4096)
+def _path(start,end):
+    queue=deque([start])
+    previous={start:None}
+    while queue:
+        cell=queue.popleft()
+        if cell==end:
+            result=[]
+            while cell is not None:
+                result.append(cell)
+                cell=previous[cell]
+            return tuple(reversed(result))
+        f,x,y=cell
+        options=[(f,x+1,y),(f,x-1,y),(f,x,y+1),(f,x,y-1)]
+        if (x,y)==STAIR:
+            options.extend([(f-1,x,y),(f+1,x,y)])
+        for nxt in options:
+            level,nx,ny=nxt
+            if level in SITES and 0<=nx<WIDTH and 0<=ny<HEIGHT and TILES[ny][nx]!='#' and nxt not in previous:
+                previous[nxt]=cell
+                queue.append(nxt)
+    raise ValueError('两个地点之间没有可通行的路线。')
+
+
+def route(start,end):
+    def key(p):
+        return p['floor'],p['x'],p['y']
+    return [point(cell) for cell in _path(key(start),key(end))]
+
+
+def encounters(routes):
+    """First contact per pair this journey, ordered by time then resident name."""
+    walked={n:r for n,r in routes.items() if r}
+    seen=set()
+    for tick in range(1,max((len(r) for r in walked.values()),default=0)):
+        nearby={}
+        for name,path in sorted(walked.items()):
+            p=path[min(tick,len(path)-1)]
+            key=(p['floor'],p['x'],p['y'])
+            nearby.setdefault(key,[]).append(name)
+        for (f,x,y),names in nearby.items():
+            pairs=list(combinations(names,2))
+            for key in ((f,x+1,y),(f,x,y+1)):
+                pairs.extend((a,b) for a in names for b in nearby.get(key,[]))
+            for a,b in pairs:
+                pair=tuple(sorted((a,b)))
+                if pair in seen or (tick>=len(walked[a]) and tick>=len(walked[b])):
+                    continue
+                seen.add(pair)
+                yield *pair,tick,point((f,x,y))
