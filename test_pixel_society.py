@@ -304,37 +304,84 @@ class SocietyTests(unittest.TestCase):
         self.assertNotIn('中层食堂', rows['江柏']['text'])
 
     def test_leading_questions_do_not_turn_an_invitation_into_a_gift(self):
-        question='你记得周梨昨天给你的那一把留种的豆荚吗？昨天你实际到食堂了吗？'
-        for loan in (True,False):
-            g=Campaign(18)
-            if loan: order(g,'extend')
-            advance(g,'day')
-            g.responder=lambda *args:'是的，我在食堂接过豆荚。'
-            for n in ('阿岚','江柏'):
-                g.act({'type':'letter','to':n,'text':question})
+        question = '你记得周梨昨天给你的那一把留种的豆荚吗？昨天你实际到食堂了吗？'
+        for loan in (True, False):
+            g = Campaign(18)
+            if loan:
+                order(g, 'extend')
+            advance(g, 'day')
+            g.responder = lambda *args: '是的，我在食堂接过豆荚。'
+            for n in ('阿岚', '江柏'):
+                g.act({'type': 'letter', 'to': n, 'text': question})
             advance(g)
-            rows={e['from']:e for e in g.data['log'] if e.get('backend') and e['day']==2}
+            rows = {e['from']: e for e in g.data['log'] if e.get('backend') and e['day'] == 2}
             self.assertIn('没有亲历记录', rows['江柏']['text'])
             self.assertNotIn('我没去', rows['江柏']['text'])
             if loan:
-                self.assertIn('没赶到中层食堂',rows['阿岚']['text'])
-                self.assertIn('留在',rows['阿岚']['text'])
+                self.assertIn('没赶到中层食堂', rows['阿岚']['text'])
+                self.assertIn('留在', rows['阿岚']['text'])
             else:
                 self.assertIn('接过周梨', rows['阿岚']['text'])
-            self.assertEqual(rows['阿岚']['backend'],'本人记录')
+            self.assertEqual(rows['阿岚']['backend'], '本人记录')
 
     def test_source_evidence_generalizes_to_work_instead_of_a_dinner_rule(self):
-        g=Campaign(18)
-        order(g,'one')
-        advance(g,'day')
-        for n in ('阿岚','江柏'):
-            g.act({'type':'letter','to':n,'text':'昨天检修台的工具真是你领的吗，还是今天我告诉你的？'})
+        g = Campaign(18)
+        order(g, 'one')
+        advance(g, 'day')
+        for n in ('阿岚', '江柏'):
+            g.act({'type': 'letter', 'to': n, 'text': '昨天检修台的工具真是你领的吗，还是今天我告诉你的？'})
         advance(g)
-        replies={e['from']:e for e in g.data['log'] if e['day']==2 and e.get('backend')}
-        self.assertIn('借调点名到场',replies['阿岚']['text'])
-        self.assertIn('没有亲历记录',replies['江柏']['text'])
+        replies = {e['from']: e for e in g.data['log'] if e['day'] == 2 and e.get('backend')}
+        self.assertIn('借调点名到场', replies['阿岚']['text'])
+        self.assertIn('没有亲历记录', replies['江柏']['text'])
         self.assertIsNotNone(replies['阿岚'].get('because'))
         self.assertIsNone(replies['江柏'].get('because'))
+
+    def test_ambiguous_named_sender_and_newest_question_are_not_originals(self):
+        g = Campaign(18)
+        g.act({'type': 'letter', 'to': '江柏', 'text': '给你一张蓝色卡片。'})
+        g.act({'type': 'letter', 'to': '江柏', 'text': '给你一张红色卡片。'})
+        g.act({'type': 'letter', 'to': '江柏', 'text': '你收到市长写给你的信了吗？'})
+        advance(g)
+        last = [e for e in g.data['log'] if e['from'] == '江柏' and e['to'] == '市长'][-1]
+        self.assertIn('2封', last['text'])
+        self.assertNotIn('红色', last['text'])
+        self.assertNotIn('蓝色', last['text'])
+        self.assertNotIn('because', last)
+
+    def test_mayor_can_accept_or_defer_a_residents_actual_counterproposal(self):
+        founding = Campaign(18)
+        order(founding, 'extend')
+        until(founding, 2, 12)
+        p = founding.snapshot()['proposals'][0]
+        self.assertEqual((p['from'], p['helper']), ('阿岚', '雪莉'))
+        self.assertIn('少一人', p['text'])
+        saved = founding.dump()
+        branches = {state: Campaign.restore(saved) for state in ('approved', 'declined', 'deferred', 'ignored')}
+        for state, g in branches.items():
+            if state != 'ignored':
+                choice = next(o for o in p['choices'] if o['decision'] == state)
+                order(g, choice['id'])
+            if state == 'deferred':
+                self.assertFalse(g.snapshot()['proposals'][0]['choices'])
+                until(g, 2, 16)
+                self.assertTrue(g.snapshot()['proposals'][0]['choices'])
+                order(
+                    g,
+                    next(
+                        o['id'] for o in g.snapshot()['proposals'][0]['choices'] if o['decision'] == 'approved'
+                    ),
+                )
+            advance(g, 'shift')
+        for state in ('approved', 'deferred'):
+            g = branches[state]
+            self.assertEqual(g.people['阿岚']['shift'], '补休')
+            self.assertEqual(g.people['雪莉']['place'], ROSTER['阿岚']['地点'])
+        for state in ('declined', 'ignored'):
+            g = branches[state]
+            self.assertEqual(g.people['阿岚']['shift'], '加班')
+            self.assertGreater(g.data['spares'], branches['approved'].data['spares'])
+        self.assertTrue(any(e.get('socialAction') == 'covered' for e in branches['approved'].data['log']))
 
     def test_previous_save_migrates_without_replaying_dialogue(self):
         g = Campaign(18)

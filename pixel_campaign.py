@@ -3,11 +3,13 @@ from copy import deepcopy
 from hashlib import blake2b
 import re
 
+from pixel_bulletin import bulletin_answer
 from pixel_space import arrive, layout, route, encounters
 from pixel_society import (
     ON_DUTY,
     DIARY_TAGS,
     personal_answer,
+    annotate_memory, witnessed_answer,
     initialize,
     remember_feeling,
     departure_views,
@@ -15,6 +17,7 @@ from pixel_society import (
     keep_evening_plans,
     pass_relief_letters,
     settle_relief,
+    suggest_release, proposal_rows, decide_proposal,
     water_receipt,
     post_water_receipt,
 )
@@ -194,6 +197,7 @@ class Campaign:
     def _remember(self, name, tag, text, source):
         remember_feeling(self.people[name], tag)
         note = {'day': self.day, 'tag': tag, 'text': text, 'source': source}
+        annotate_memory(note, self.data['log'][int(source[1:])-1], name)
         p = self.people[name]
         p['memory'].append(note)
         if tag in DIARY_TAGS:
@@ -270,7 +274,7 @@ class Campaign:
             p['heard'].append(key)
             if 'loanEnd' in e:
                 p['observed_loan'] = {'mode': e['loanMode'], 'end': e['loanEnd']}
-            self._remember(name, e['tag'], f"在换班板读到{e['from']}的原文：{e['text']}", key)
+            self._remember(name, e['tag'], f"在{p['place']}读到{e['from']}的原文：{e['text']}", key)
             if e['tag'] == 'notice':
                 self._action(name, f"读到市长署名的通告：“{shorten(e['text'], 80)}”")
 
@@ -331,13 +335,17 @@ class Campaign:
             current = next((self.people[n]['assignment'] for n in LOAN if self.people[n]['assignment']), '')
             available = [k for k in available if k not in ('one', 'extend') or (current and k != current)]
             labels.update(one='撤回续借，今晚归还借班人员', extend='延长已点名借班，晚班继续留台')
-        return [{'id': k, 'label': labels[k]} for k in available]
+        options = [{'id': k, 'label': labels[k]} for k in available]
+        return options + [choice for row in proposal_rows(self) for choice in row['choices']]
 
     def _order(self, key):
         offered = {o['id']: o['label'] for o in self._orders()}
         if key not in offered:
             raise ValueError('这张调度单当前不能签发。')
         d = self.data
+        if key.startswith('proposal/'):
+            decide_proposal(self,key)
+            return
         if key in ('one', 'extend'):
             d.update(today_order=key, loan_mode=key, loan_end=min(10, self.day + (2 if key == 'extend' else 0)))
             self._assign_loan()
@@ -385,9 +393,13 @@ class Campaign:
                 f"我是{ROSTER[n]['部门']}的{ROSTER[n]['岗位']}。{p['priority']}",
                 f"第{self.day}天 {clock(self.hour)}，我在{p['place']}，{p['activity']}。",
                 f"欠我{p['debt']}班轮休，精力{p['energy']}。",
-                *recall([m['text'] for m in p['memory']], text),
+                *recall([f"〔{m['basis']}〕{m['text']}" for m in p['memory'] if m['basis'] not in ('市长来信','本人去信')], text),
             ]
-            grounded = personal_answer(n, p, text, self.day, self.hour)
+            grounded = bulletin_answer(p, text, self.day)
+            if grounded is None:
+                grounded = personal_answer(n, p, text, self.day, self.hour, msg.get('source'))
+            if grounded is None:
+                grounded = witnessed_answer(n,p,text,self.day)
             if grounded is not None:
                 answer = grounded[0]
             elif p['debt']:
@@ -810,14 +822,16 @@ class Campaign:
         for n in (a, b):
             p = self.people[n]
             if p['shift'] in ON_DUTY or p['energy'] < 35:
+                reason = f"留在{p['place']}值班" if p['shift'] in ON_DUTY else f"精力不支，留在{p['place']}休息"
+                self._action(n, f"{reason}，没赶到中层食堂同{b if n==a else a}见面，未交接{item}。",'missed_visit')
                 continue
             self._move(n, '中层食堂', '收工后赴饭约')
             present.append(n)
         if len(present) == 2:
             if self.day == 1:
                 self._talk(a, b, f'赶上了。给你留的{item}，收好。', 'supper')
-            else:
-                self._action(b, f'应早上的饭约，收下{a}亲手递来的{item}。', 'supper')
+            receipt = self._action(b, f'到中层食堂赴约，亲手接过{a}递来的{item}。','exchange')
+            self._remember(a, 'exchange', f'我在中层食堂把{item}交给了{b}。', receipt['id'])
             for n, other in ((a, b), (b, a)):
                 p = self.people[n]
                 p['trust'][other] = min(100, p['trust'].get(other, 48) + 5)
@@ -828,7 +842,6 @@ class Campaign:
         keep_evening_plans(self, set(present))
 
     def _step(self):
-        pass_relief_letters(self)
         views = departure_views(self.people)
         for n, p in self.people.items():
             p['route'] = [p['route'][-1]]
@@ -839,6 +852,9 @@ class Campaign:
                 p['activityNode'] = [self.day, self.hour]
         if not self.data['outcome']:
             self._walking_encounters(views)
+        if not self.data['outcome']:
+            pass_relief_letters(self)
+            suggest_release(self)
         self._reply()
 
     def _walking_encounters(self, views):
@@ -921,7 +937,7 @@ class Campaign:
                 if n not in self.people:
                     raise ValueError('没有这位居民。')
                 e = self._letter(MAYOR, n, text)
-                d['pending'].append({'to': n, 'text': text})
+                d['pending'].append({'to': n, 'text': text, 'source':e['id']})
                 self._promise(text, e['id'], private=n)
             else:
                 target = command.get('postedAt', '三层换班板')
@@ -971,6 +987,7 @@ class Campaign:
                 'inbox': [e for e in log if e['to'] == MAYOR],
                 'board': [e for e in log if e['kind'] == 'notice'],
                 'orders': self._orders(),
+                'proposals': proposal_rows(self),
                 'outcome': d['outcome'],
                 'briefing': self._brief(),
                 'backend': backend,
@@ -992,5 +1009,9 @@ class Campaign:
         game.data.setdefault('relief', [])
         game.data.setdefault('damage', None)
         game.data.setdefault('custody', None)
+        for n,p in game.people.items():
+            for m in p['memory']:
+                if 'basis' not in m:
+                    annotate_memory(m,game.data['log'][int(m['source'][1:])-1],n)
         game._initialize_residents()
         return game

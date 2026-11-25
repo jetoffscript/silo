@@ -22,3 +22,17 @@ class Bulletins(unittest.TestCase):
         with self.assertRaises(ValueError):
             g.act({'type':'notice','postedAt':'任意地点','text':'核实'})
         self.assertEqual(before,g.dump())
+
+    def test_an_inbox_question_cannot_teach_an_uninformed_resident_the_board_contents(self):
+        g = Campaign(18, responder=lambda *args: '从社区垃圾分类板读到了。')
+        g.act(dict(type='notice', postedAt='下层换班板', text='紫铜铃领用时画星。'))
+        while g.hour < 14:
+            g.act(dict(type='advance', target='step'))
+        for name in ['苏牧','江柏']:
+            g.act(dict(type='letter',to=name,text='你知道市长今天张贴的通告说了什么吗？'))
+        g.act(dict(type='advance',target='step'))
+        last = {e['from']: e for e in g.data['log'] if e.get('backend')=='本人记录'}
+        self.assertIn('紫铜铃', last['苏牧']['text'])
+        self.assertIn('下层换班板', last['苏牧']['text'])
+        self.assertNotIn('紫铜铃', last['江柏']['text'])
+        self.assertIn('没',last['江柏']['text'])

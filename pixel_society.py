@@ -1,7 +1,7 @@
 """居民在路上用自己的见闻相约，约定到点后才能成为履职记录。"""
 import re
 
-from memory import shorten
+from memory import shorten, terms
 from world import ROSTER
 
 
@@ -120,6 +120,13 @@ def speak_on_walk(game, pair, views, moment, tick, point, map_data):
             time=moment,
             place=floor_place,
             duringWalk=True,
+            approach={
+                who: [
+                    people[who]['route'][min(i, len(people[who]['route']) - 1)]
+                    for i in range(max(0, tick - 2), tick + 1)
+                ]
+                for who in (n, other)
+            },
             positions=poses if n == first else list(reversed(poses)),
             point=point,
             tick=tick,
@@ -147,6 +154,14 @@ def speak_on_walk(game, pair, views, moment, tick, point, map_data):
         request = lead + '我' + WISHES[key][0] + '。晚上一起' + WISHES[key][3] + '，行吗？'
     people[first]['last_invited'] = game.day
     offer = say(first, second, request, 'invited')
+    if recent and topic['tag'] == 'notice':
+        offer['because'] = topic['source']
+        game._remember(
+            second,
+            'notice_relay',
+            f"{first}在{floor_place}转述过：“{shorten(topic['text'],56)}”。这是我听来的。",
+            offer['id'],
+        )
     burden = b['debt'] * 7 + b['grievance'] * 2 + max(0, 45 - b['energy'])
     trust = b['trust'].get(first, 48)
     if b['energy'] < 35 or burden > 28:
@@ -260,7 +275,11 @@ def settle_relief(game):
         reason = ''
         if p['shift'] == '补休' or not p['debt']:
             reason = '轮休簿上已还过这班'
-        elif p['assignment'] == 'extend' and n in game.data['site_crew']:
+        elif (
+            p['assignment'] == 'extend'
+            and n in game.data['site_crew']
+            and request.get('decision') != 'approved'
+        ):
             reason = '借调台仍扣着你的原班，替岗簿办不下来'
         elif h['shift'] or h['assignment'] or h['debt'] or h['energy'] < 40:
             reason = '我的新班和代班撞了'
@@ -280,7 +299,62 @@ def settle_relief(game):
         request['status'] = 'done'
 
 
-def received_letter(name, person, question, day):
+def annotate_memory(note, event, resident):
+    kind = event['kind']
+    if kind == 'letter':
+        if event['from'] == resident:
+            basis = '本人去信'
+        elif event['from'] == '市长':
+            basis = '市长来信'
+        else:
+            basis = '居民来信'
+    elif kind == 'action':
+        basis = '亲历'
+    elif kind == 'talk':
+        basis = '当面听到'
+    else:
+        basis = '公开原文'
+    if note['tag'] in ('accepted', 'sent:volunteer', 'meal', 'invited', 'volunteer', 'trial', 'entrusted'):
+        basis = '约定或意向'
+    note.update(
+        basis=basis,
+        place=event.get('place', ''),
+        participants=[n for n in (event['from'], event['to']) if n in ROSTER],
+    )
+
+
+def witnessed_answer(name, person, question, day):
+    """检索事实、地点与当事人。市长的提问可以指向证据，本身不能担保事情发生。"""
+    if not re.search(r'昨天|昨晚|前天|那天|那次|上次|刚才|是否|亲自|亲眼|实际|亲历|记得|记不记得|见过|见到|去过|真的|真是|发生过|拿到|到过|到场|收到过', question):
+        return None
+    due = day - 2 if '前天' in question else day - 1 if re.search(r'昨[天晚早日]', question) else None
+    names = [n for n in ROSTER if n != name and n in question]
+    stem = question
+    for n in (name, *names):
+        stem = stem.replace(n, ' ')
+    stem = re.sub(r'昨天|昨晚|那天|实际|你记得|你|今天|听说|了吗|昨天|市长|亲自|是不是|真是|告诉|给你的|为什么', ' ', stem)
+    query = terms(stem)
+    actual = []
+    reported = []
+    for m in person['memory']:
+        if m.get('basis') in ('市长来信', '本人去信') or (due is not None and due != m['day']):
+            continue
+        if names and not any(n in m['participants'] or n in m['text'] for n in names):
+            continue
+        score = len(query & terms(m['text'] + m.get('place', '')))
+        if score < (1 if names else 2):
+            continue
+        (actual if m['basis'] == '亲历' else reported).append((score, m))
+    if actual:
+        m = max(reversed(actual), key=lambda x: x[0])[1]
+        return f"第{m['day']}天，我自己的现场记录是：{m['text']}", m['source']
+    if reported:
+        m = max(reversed(reported), key=lambda x: x[0])[1]
+        return f"我的记录只到{m['basis']}这一步：{shorten(m['text'],110)}。我没有亲历记录能确认后来发生了什么。", m['source']
+    return '我没有亲历记录可以确认这件事。你在信里提到了，我这边没有可核对的经过。', None
+
+
+def received_letter(name, person, question, day, exclude=None):
     senders = [n for n in (*ROSTER, '市长') if n != name and n in question]
     if not senders or not re.search(r'收[过到]|来信|寄给|写给|写的|发.*信', question):
         return None
@@ -295,7 +369,7 @@ def received_letter(name, person, question, day):
     cues = [keys for match, keys in topics if re.search(match, question)]
     matches = []
     for m in person['memory']:
-        if due is not None and m['day'] != due:
+        if (exclude and m['source'] == exclude) or (due is not None and m['day'] != due):
             continue
         sender = next((n for n in senders if m['text'].startswith(n + '写来：')), None)
         if not sender:
@@ -312,9 +386,9 @@ def received_letter(name, person, question, day):
     return f"第{m['day']}天，{sender}写给我（{name}）：“{shorten(body,220)}”", m['source']
 
 
-def personal_answer(name, p, text, day, hour):
+def personal_answer(name, p, text, day, hour, question_source=None):
     """定点事实问题使用写信者自己的记录。返回可点击回查的世界事件ID。"""
-    mail = received_letter(name, p, text, day)
+    mail = received_letter(name, p, text, day, question_source)
     if mail is not None:
         return mail
     history = p['diary']
@@ -438,3 +512,97 @@ def post_water_receipt(game):
         e.update(socialAction='original_delivered', because=record['delegate'])
         game._letter(n, record['keeper'], '原单已送到市长的收件筐，你可以在存根上打勾了。', 'receipt')
         record.update(status='delivered', delivered=e['id'])
+
+
+def suggest_release(game):
+    """已经互通信、确实有替岗意向，但当班工人尚未获准离开加班台。"""
+    if not 9 <= game.hour < 18 or any(r.get('proposal') and r['due'] == game.day for r in game.data['relief']):
+        return
+    for r in game.data['relief']:
+        if r['status'] != 'signed' or r['due'] != game.day:
+            continue
+        n, helper = r['requester'], r['helper']
+        p, h = game.people[n], game.people[helper]
+        if (
+            not p['debt']
+            or p['assignment'] != 'extend'
+            or n not in game.data['site_crew']
+            or h['debt']
+            or h['energy'] < 40
+            or h['assignment']
+            or h['shift']
+        ):
+            continue
+        if helper in ('许澄', '苏牧') and game.data['support'] in ('rest', 'water'):
+            continue
+        text = f"我昨天的轮休簿还欠{p['debt']}班，今天检修又点到了我。{helper}已回信，愿意18时替我接{ROSTER[n]['地点']}。请只放我这班补休：检修台今晚会少一人备件。18时交班前需要您签字。"
+        e = game._letter(n, '市长', text, 'proposal')
+        e['because'] = r['reply']
+        r.update(proposal=e['id'], decision='pending', proposal_text=text)
+        return
+
+
+def proposal_rows(game):
+    rows = []
+    for r in game.data['relief']:
+        if not r.get('proposal') or r['due'] != game.day:
+            continue
+        status = r['decision']
+        if game.hour >= 18:
+            status = (
+                'completed'
+                if r['status'] == 'done'
+                else 'failed'
+                if status == 'approved'
+                else 'expired'
+                if status in ('pending', 'deferred')
+                else status
+            )
+        live = (
+            game.hour < 18
+            and not game.data['outcome']
+            and (status == 'pending' or (status == 'deferred' and game.hour >= 16))
+        )
+        actions = [('approved', f"批准{r['requester']}补休"), ('declined', '不批准这次替班')]
+        if game.hour < 16 and status == 'pending':
+            actions.append(('deferred', '16时再议'))
+        choices = (
+            [
+                dict(id=f"proposal/{r['proposal']}/{decision}", decision=decision, label=label)
+                for decision, label in actions
+            ]
+            if live
+            else []
+        )
+        rows.append(
+            dict(
+                id=r['proposal'],
+                source=r['proposal'],
+                day=r['due'],
+                deadline='18:00',
+                helper=r['helper'],
+                status=status,
+                text=r['proposal_text'],
+                choices=choices,
+                **{'from': r['requester']},
+            )
+        )
+    return rows
+
+
+def decide_proposal(game, key):
+    _, source, decision = key.split('/')
+    r = next(r for r in game.data['relief'] if r.get('proposal') == source)
+    n, h = r['requester'], r['helper']
+    r['decision'] = decision
+    if decision == 'approved':
+        answer = f'批准你本班18时交出借调工位，等{h}实际到场后办理一班补休。'
+    elif decision == 'deferred':
+        answer = '现在暂缓，16时再答复；两人先照原工单做事。'
+    else:
+        answer = '本次保留检修工位。今晚照原借调单，不批准这次单独放班。'
+    e = game._letter('市长', n, answer, 'decision')
+    e['because'] = source
+    if decision == 'approved':
+        confirm = game._letter(n, h, f'市长回签了。我现在确认约你18时到{ROSTER[n]["地点"]}交值班簿，见面才销账。', 'rendezvous')
+        confirm['because'] = e['id']
