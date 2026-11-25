@@ -94,7 +94,15 @@ function tint(color, factor) {
       .join("")
   );
 }
-export function personSprite(g, name, x, feet, pose = 0, facing = "east") {
+export function personSprite(
+  g,
+  name,
+  x,
+  feet,
+  pose = 0,
+  facing = "east",
+  gesture = "",
+) {
   const data = cast[name] || Object.values(cast)[hash(name) % 24];
   const [coat, shirt, hair, skin, hat, tool] = data;
   const { c } = g;
@@ -215,6 +223,13 @@ export function personSprite(g, name, x, feet, pose = 0, facing = "east") {
     }
     r(-3, body + 2, 2, 2, tint(coat, 1.1));
     r(1, body + 2, 2, 2, tint(coat, 1.1));
+  }
+  if (gesture === "offer" || gesture === "receive") {
+    const forward = facing === "north" ? -2 : 0;
+    r(4, body + 4 + forward, 4, 3, coat);
+    r(7, body + 5 + forward, 3, 2, skin);
+    c.restore();
+    return;
   }
   const ty = body + 8 + arm;
   if (tool === "wrench") {

@@ -1,3 +1,6 @@
+import { markFollowPath } from "./follow-route.js";
+import { lightingPhase, lightLayer } from "./shift-light.js";
+import { visiblePairs, drawReceivedItem } from "./interactions.js";
 import { painter, personSprite, hash } from "./sprites.js";
 import { TILE, buildFloor, departments, environmentLayer } from "./rooms.js";
 import { icon } from "./icons.js";
@@ -53,6 +56,9 @@ export class SiloMap {
     this.buttons = new Map();
     this.signs = new Map();
     this.layers = new Map();
+    this.lightLayers = new Map();
+    this.phase = null;
+    this.socialPoses = new Map();
     this.objectButtons = new Map();
     this.environmentKey = null;
     this.objects = document.createElement("div");
@@ -72,6 +78,7 @@ export class SiloMap {
     this.running = false;
     this.raf = 0;
     this.end = 0;
+    this.stillRoute = false;
     this.worldTick = "";
     this.mapKey = "";
     this.tabs = document.getElementById("floor-switch");
@@ -218,7 +225,16 @@ export class SiloMap {
     const ticks = [...new Set((this.walkEvents || []).map((e) => e.tick))].sort(
       (a, b) => a - b,
     );
-    this.holds = ticks.map((tick) => ({ tick, ms: this.fast ? 130 : 760 }));
+    const waits = new Map(ticks.map((tick) => [tick, this.fast ? 130 : 760]));
+    const track = this.routes.get(this.selected) || [];
+    for (let i = 1; i < track.length; i++)
+      if (track[i].floor !== track[i - 1].floor) {
+        for (const t of [i - 1, i])
+          waits.set(t, Math.max(waits.get(t) || 0, this.fast ? 90 : 320));
+      }
+    this.holds = [...waits]
+      .sort((a, b) => a[0] - b[0])
+      .map(([tick, ms]) => ({ tick, ms }));
     this.end = this.start + this.timelineTime(this.longest + 0.001);
   }
   playbackTick(now) {
@@ -242,7 +258,7 @@ export class SiloMap {
   setEnvironment(environment) {
     if (!this.mapData) return;
     const env = environment
-        ? { water: environment.water, board: environment.board }
+        ? { water: environment.water, board: environment.board, lamps: environment.lamps }
         : null,
       key = JSON.stringify(env);
     if (key === this.environmentKey) return;
@@ -274,6 +290,7 @@ export class SiloMap {
     if (key === this.mapKey) return;
     this.mapKey = key;
     this.mapData = map;
+    this.phase = null;
     this.environmentKey = null;
     this.layers.clear();
     this.objectButtons.clear();
@@ -358,6 +375,7 @@ export class SiloMap {
         0,
         ...Array.from(this.routes.values(), (r) => r.length - 1),
       );
+      this.stillRoute = false;
       this.walkEvents = [];
       if (!reset && this.longest) this.begin(fast);
       else this.replay = false;
@@ -388,6 +406,7 @@ export class SiloMap {
       ? Math.min(100, 520 / this.longest)
       : Math.max(58, Math.min(145, 4700 / this.longest));
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      this.stillRoute = Boolean(this.selected);
       this.replay = false;
       this.end = 0;
       return;
@@ -404,6 +423,17 @@ export class SiloMap {
     return this.replay ? Math.max(0, this.end - elapsed()) : 0;
   }
   observe(events, day, time) {
+    this.socialPoses = visiblePairs(events, this.people, day, time);
+    const phase = lightingPhase(time);
+    if (this.mapData && this.phase !== phase) {
+      this.phase = phase;
+      this.lightLayers.clear();
+      for (const level of this.mapData.floors)
+        this.lightLayers.set(
+          level.floor,
+          lightLayer(level, this.width, this.height, phase),
+        );
+    }
     // Walk dialogues carry their intermediate clock and two exact tile positions.
     // Recover the matching journey on reload using the preceding half-hour.
     const minutes = (text) => {
@@ -451,6 +481,7 @@ export class SiloMap {
   }
   select(name) {
     this.selected = name || "";
+    if (!this.selected) this.stillRoute = false;
     for (const [n, b] of this.buttons) {
       b.classList.toggle("selected", n === name);
       b.setAttribute("aria-pressed", String(n === name));
@@ -500,18 +531,41 @@ export class SiloMap {
     g.c.drawImage(this.frames.get(this.floor), 0, 0);
     if (this.layers.has(this.floor))
       g.c.drawImage(this.layers.get(this.floor), 0, 0);
-    if (this.replay && follow) {
-      const r = this.routes.get(this.selected) || [];
-      for (const p of r.slice(
-        Math.max(0, Math.floor(tick) - 6),
-        Math.floor(tick) + 1,
-      ))
-        if (p.floor === this.floor)
-          g.r((p.x + 0.5) * TILE - 1, (p.y + 0.58) * TILE, 3, 2, "#e2c57b");
+    const lighting = this.lightLayers.get(this.floor);
+    if (lighting) g.c.drawImage(lighting, 0, 0);
+    let stair = null;
+    const followedRoute = follow ? this.routes.get(follow.p.name) : null;
+    if (
+      followedRoute?.length > 1 &&
+      ((this.replay && follow.pose.moving) || this.stillRoute)
+    ) {
+      const tiles = this.mapData.floors.find(
+        (level) => level.floor === this.floor,
+      ).tiles;
+      stair = markFollowPath(
+        g,
+        followedRoute,
+        this.replay ? tick : followedRoute.length - 1,
+        tiles,
+        this.replay,
+      );
     }
+    this.tabs.querySelectorAll("button").forEach((b) => {
+      const floor = Number(b.dataset.floor);
+      b.classList.toggle(
+        "stair-origin",
+        Boolean(stair && floor === stair.before.floor),
+      );
+      b.classList.toggle(
+        "stair-goal",
+        Boolean(stair && floor === stair.after.floor),
+      );
+    });
     const visible = all.filter((o) => o.pose.floor === this.floor);
-    for (const [name, b] of this.buttons)
+    for (const [name, b] of this.buttons) {
       b.hidden = !visible.some((o) => o.p.name === name);
+      if (b.hidden) b.dataset.gesture = "";
+    }
     visible.sort(
       (a, b) => a.pose.y - b.pose.y || a.p.name.localeCompare(b.p.name),
     );
@@ -546,18 +600,39 @@ export class SiloMap {
           g.r(x - 7, y, 1, 2, "#90b981");
           g.r(x + 7, y, 1, 2, "#90b981");
         }
+        let social = this.socialPoses.get(p.name);
+        if (
+          social &&
+          (pose.moving ||
+            visible.find((o) => o.p.name === social.partner)?.pose.moving)
+        )
+          social = null;
+        const facing = social?.facing || pose.facing;
         personSprite(
           g,
           p.name,
           x,
           y,
-          pose.moving ? pose.phase : duty ? 3 : 0,
-          pose.facing,
+          pose.moving
+            ? pose.phase
+            : duty || social?.gesture === "speak"
+              ? 3
+              : 0,
+          facing,
+          social?.gesture,
         );
+        if (social?.item)
+          drawReceivedItem(
+            g,
+            x + (facing === "west" ? -8 : 8),
+            y - 8,
+            social.item,
+          );
         const b = this.buttons.get(p.name);
+        b.dataset.gesture = social?.gesture || "";
         b.style.left = (x / this.canvas.width) * 100 + "%";
         b.style.top = (y / this.canvas.height) * 100 + "%";
-        b.dataset.facing = pose.facing;
+        b.dataset.facing = facing;
         if (this.replay && p.name === this.selected) {
           const scroll = this.canvas.parentElement.parentElement;
           if (scroll.scrollWidth > scroll.clientWidth)
@@ -617,7 +692,16 @@ export class SiloMap {
       this.caption.title = spoken.text;
     }
     const status = document.getElementById("route-status");
-    status.textContent = this.replay ? "行程回放" : "";
+    const routeLabel = this.replay
+      ? follow && follow.pose.moving
+        ? stair
+          ? "0" + stair.before.floor + " → 0" + stair.after.floor
+          : "→ " + follow.p.place
+        : "行程回放"
+      : this.stillRoute && followedRoute?.length > 1
+        ? "行程 · " + follow.p.place
+        : "";
+    if (status.textContent !== routeLabel) status.textContent = routeLabel;
     if (this.replay) this.raf = requestAnimationFrame(() => this.draw());
   }
 }

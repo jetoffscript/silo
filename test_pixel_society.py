@@ -383,6 +383,23 @@ class SocietyTests(unittest.TestCase):
             self.assertGreater(g.data['spares'], branches['approved'].data['spares'])
         self.assertTrue(any(e.get('socialAction') == 'covered' for e in branches['approved'].data['log']))
 
+    def test_temporarily_deferred_proposal_reopens_and_expires_without_decision(self):
+        g = Campaign(18)
+        order(g, 'extend')
+        until(g, 2, 12)
+        prop = g.snapshot()['proposals'][0]
+        c = next(c for c in prop['choices'] if c['decision'] == 'deferred')
+        order(g, c['id'])
+        saved = Campaign.restore(g.dump())
+        self.assertEqual(saved.snapshot()['proposals'], g.snapshot()['proposals'])
+        self.assertFalse(saved.snapshot()['proposals'][0]['choices'])
+        until(saved, 2, 16)
+        row = saved.snapshot()['proposals'][0]
+        self.assertEqual({c['decision'] for c in row['choices']}, {'approved', 'declined'})
+        until(saved, 2, 18)
+        self.assertEqual(saved.snapshot()['proposals'][0]['status'], 'expired')
+        self.assertFalse(any(c['id'].startswith('proposal/') for c in saved.snapshot()['orders']))
+
     def test_sender_can_confirm_only_their_side_of_a_failed_exchange(self):
         g = Campaign(18)
         order(g, 'extend')
@@ -397,6 +414,133 @@ class SocietyTests(unittest.TestCase):
         self.assertNotIn('罗川', replies['周梨']['text'])
         self.assertIn('没赶到', replies['阿岚']['text'])
         self.assertEqual(replies['周梨']['backend'], '本人记录')
+
+    def test_finished_daytime_drainage_frees_the_volunteer_but_late_drainage_conflicts(self):
+        g = Campaign(215)
+        order(g, 'extend')
+        advance(g, 'day')
+        order(g, 'one')
+        until(g, 2, 12)
+        early, late = (Campaign.restore(g.dump()) for _ in range(2))
+        order(early, 'water')
+        until(early, 2, 18)
+        until(late, 2, 16)
+        order(late, 'water')
+        advance(late, 'shift')
+        for world, status, site in ((early, 'done', '中层水渠'), (late, 'failed', '中层水渠')):
+            r = next(r for r in world.data['relief'] if r.get('helper') == '许澄' and r['requester'] == '林禾')
+            self.assertEqual(r['status'], status)
+            self.assertEqual(world.people['许澄']['place'], site)
+        self.assertEqual(early.people['林禾']['shift'], '补休')
+        self.assertEqual(late.people['许澄']['shift'], '清渠')
+
+    def test_event_types_match_without_repeating_an_object_name(self):
+        g = Campaign(18)
+        order(g, 'extend')
+        advance(g, 'day')
+        for n in ('阿岚', '江柏'):
+            g.act({'type': 'letter', 'to': n, 'text': '昨天晚饭，周梨有没有亲手把东西交给你？在哪里，交给你什么？'})
+        advance(g)
+        replies = {e['from']: e for e in g.data['log'] if e.get('backend') and e['day'] == 2}
+        self.assertIn('没赶到', replies['阿岚']['text'])
+        self.assertIn('没有亲历记录', replies['江柏']['text'])
+        advance(g, 'day')
+        for q in ('前天饭后你从周梨手里接了什么？', '昨天吃晚饭时周梨递给你东西了吗？'):
+            g.act({'type': 'letter', 'to': '阿岚', 'text': q})
+        advance(g)
+        replies = [e for e in g.data['log'] if e.get('backend') and e['day'] == 3 and e['from'] == '阿岚']
+        self.assertIn('没赶到', replies[0]['text'])
+        self.assertNotIn('第1天', replies[1]['text'])
+        self.assertNotIn('下层检修台值班，没赶到', replies[1]['text'])
+
+    def test_applicant_can_explain_signed_intent_and_cost_before_handoff(self):
+        g = Campaign(18)
+        order(g, 'extend')
+        until(g, 2, 12)
+        p = g.snapshot()['proposals'][0]
+        g.responder = lambda *args: '还没核实。'
+        q = '如果我今天批准你补休，谁来接你的班？检修台会为此少做什么？'
+        for n in ('阿岚', '江柏'):
+            g.act({'type': 'letter', 'to': n, 'text': q})
+        advance(g)
+        replies = {e['from']: e for e in g.data['log'] if e.get('backend') and e['time'] == '14:00'}
+        self.assertIn('雪莉', replies['阿岚']['text'])
+        self.assertIn('预装备件', replies['阿岚']['text'])
+        self.assertIn('回签', replies['阿岚']['text'])
+        self.assertIn('18时', replies['阿岚']['text'])
+        self.assertEqual(p['source'], replies['阿岚']['because'])
+        self.assertNotIn('雪莉', replies['江柏']['text'])
+        order(g, next(c['id'] for c in p['choices'] if c['decision'] == 'approved'))
+        advance(g, 'shift')
+        g.act({'type': 'letter', 'to': '阿岚', 'text': '现在究竟是谁替我问的这班？实际到了没有？'})
+        advance(g)
+        last = [e for e in g.data['log'] if e.get('backend') and e['from'] == '阿岚'][-1]
+        self.assertIn('雪莉', last['text'])
+        self.assertIn('实际替岗', last['text'])
+
+    def test_reinvite_follows_a_real_missed_meal_and_checks_new_assignment(self):
+        g = Campaign(18)
+        order(g, 'extend')
+        advance(g, 'day')
+        kept = Campaign.restore(g.dump())
+        late = Campaign.restore(g.dump())
+        order(kept, 'one')
+        advance(kept)
+        advance(late)
+        good = kept.data['dinner']
+        self.assertEqual((good['host'], good['guest'], good['state']), ('周梨', '阿岚', 'accepted'))
+        self.assertEqual(late.data['dinner']['state'], 'declined')
+        self.assertEqual(good['item'], '一把留种的豆荚')
+        proof = next(e for e in kept.data['log'] if e['id'] == good['because'])
+        self.assertIn('没交出去', proof['text'])
+        until(kept, 2, 20)
+        until(late, 2, 20)
+        self.assertEqual(kept.data['dinner']['state'], 'exchanged')
+        self.assertEqual(late.data['dinner']['state'], 'declined')
+        self.assertTrue(any(e['day'] == 2 and '接过周梨递来的' in e['text'] for e in kept.data['log']))
+        self.assertFalse(any(e['day'] == 2 and '接过周梨递来的' in e['text'] for e in late.data['log']))
+        self.assertEqual(kept.dump(), Campaign.restore(kept.dump()).dump())
+
+    def test_accepted_dinner_reserves_the_slot_against_a_second_date(self):
+        g = Campaign(1)
+        until(g, 1, 18)
+        dinner = g.data['dinner']
+        self.assertEqual(dinner['state'], 'accepted')
+        self.assertTrue(all(g.people[n]['plan'] is None for n in (dinner['host'], dinner['guest'])))
+
+    def test_legacy_same_room_two_tables_does_not_claim_someone_was_absent(self):
+        g = Campaign(18)
+        until(g, 1, 18)
+        saved = g.dump()
+        # A pre-fix save contained two concurrent appointments. Both guests really enter the hall.
+        for n, other in [('阿岚', '顾言'), ('顾言', '阿岚')]:
+            saved['people'][n]['plan'] = dict(other=other, purpose='meal', due=1, offer='c4', because='c4')
+        past = Campaign.restore(saved)
+        advance(past)
+        self.assertEqual(past.people['阿岚']['place'], past.people['顾言']['place'])
+        self.assertTrue(
+            any('没有一起' in e['text'] for e in past.data['log'] if e['day'] == 1 and e['time'] == '20:00')
+        )
+        self.assertFalse(
+            any('阿岚没来' in e['text'] for e in past.data['log'] if e['day'] == 1 and e['time'] == '20:00')
+        )
+
+    def test_declined_repeat_can_lead_to_a_new_table_without_regifting(self):
+        g = Campaign(2)
+        order(g, 'extend')
+        advance(g, 'day')
+        until(g, 2, 16)
+        self.assertEqual(g.data['dinner']['state'], 'declined')
+        order(g, 'one')
+        advance(g, 'day')
+        until(g, 4, 20)
+        d = g.data['dinner']
+        self.assertEqual(d['state'], 'met')
+        self.assertNotEqual(d['guest'], d['original'])
+        self.assertTrue(
+            any(m['tag'] == 'supper' and '仍替原来的饭伴留着' in m['text'] for m in g.people[d['host']]['memory'])
+        )
+        self.assertFalse(any(e['day'] == 4 and '亲手接过' in e['text'] for e in g.data['log']))
 
     def test_previous_save_migrates_without_replaying_dialogue(self):
         g = Campaign(18)

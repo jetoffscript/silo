@@ -42,6 +42,9 @@ class Residents:
     def sample_action(self, messages, seed):
         return self.worker.submit(self.generate, messages, seed).result()
 
+    def delegation_choice(self, messages, seed):
+        return self.sample_action(messages, seed)
+
     def private_reply(self, name, letter, context):
         return compose(self, name, letter, context)
 
@@ -94,7 +97,7 @@ class Session:
             else:
                 board = 'routine'
             snapshot['environment'] = dict(water=data['water'], wilted=data['wilted'],
-                                           backlog=data['backlog'], board=board)
+                                           backlog=data['backlog'], board=board, lamps=deepcopy(data['workshop']))
         else:
             snapshot['environment'] = None
         if self.perspective == 'mayor':
@@ -105,8 +108,12 @@ class Session:
         if data['mode']=='shift':
             return Shift(data['world']['game']['decision_seed'],self.model,data['world'])
         result=Campaign.restore(data['world'])
-        result.responder=self.model.private_reply
-        return result
+        return self.attach_residents(result)
+
+    def attach_residents(self, world):
+        world.responder = self.model.private_reply
+        world.decider = getattr(self.model, 'delegation_choice', None)
+        return world
 
     def dump(self):
         return dict(mode='shift' if isinstance(self.world, Shift) else 'campaign',world=self.world.dump())
@@ -142,7 +149,7 @@ class Session:
             if type(seed)!=int or not 0<=seed<2**32:
                 raise ValueError('种子须为 0 至 4294967295 的整数。')
             if cmd.get('mode')=='campaign':
-                self.world=Campaign(seed,responder=self.model.private_reply)
+                self.world = self.attach_residents(Campaign(seed, opening=cmd.get('opening', 'seed')))
             elif cmd.get('mode')=='shift':
                 self.world=Shift(seed,self.model)
             else:
@@ -195,11 +202,15 @@ def serve(port, path, launch):
                 time.sleep(.05)
             raise SystemExit('地堡正在启动，请稍后重试。')
         lease.seek(0)
+        prior = lease.read().strip()
+        preferred = int(prior) if prior.isdigit() and 1024 <= int(prior) <= 65535 else 0
+        lease.seek(0)
         lease.truncate()
-        _serve(port, path, launch, lease)
+        lease.flush()
+        _serve(port, path, launch, lease, preferred)
 
 
-def _serve(port, path, launch, lease):
+def _serve(port, path, launch, lease, preferred):
     session=Session(path)
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self,*args,**kwargs):
@@ -247,8 +258,15 @@ def _serve(port, path, launch, lease):
                 self.log_error('%r',e)
                 self.reply(500,{'error':'操作未完成，请重试或检查终端。'})
 
-    server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    try:
+        server = ThreadingHTTPServer(('127.0.0.1', port or preferred), Handler)
+    except OSError:
+        if port or not preferred:
+            raise
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     url=f'http://127.0.0.1:{server.server_port}/'
+    lease.seek(0)
+    lease.truncate()
     lease.write(str(server.server_port))
     lease.flush()
     print(url,flush=True)

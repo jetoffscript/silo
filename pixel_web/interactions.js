@@ -1,0 +1,97 @@
+// An intention or private letter never creates an encounter pose. Both people
+// must still occupy neighbouring cells at the recorded place and clock.
+export function visiblePairs(events, people, day, time) {
+  const residents = new Map(people.map((p) => [p.name, p])),
+    poses = new Map();
+  function pair(a, b, place, receipt, item) {
+    const first = residents.get(a),
+      second = residents.get(b);
+    if (
+      !first?.position ||
+      !second?.position ||
+      first.place !== place ||
+      second.place !== place
+    )
+      return;
+    const x = second.position.x - first.position.x,
+      y = second.position.y - first.position.y;
+    if (
+      first.position.floor !== second.position.floor ||
+      Math.abs(x) + Math.abs(y) > 1
+    )
+      return;
+    // A physical handoff is the most specific event at this clock.
+    if (!receipt && (poses.get(a)?.receipt || poses.get(b)?.receipt)) return;
+    const facing =
+      x > 0
+        ? "east"
+        : x < 0
+          ? "west"
+          : y > 0
+            ? "south"
+            : y < 0
+              ? "north"
+              : "east";
+    const opposite = {
+      east: "west",
+      west: "east",
+      south: "north",
+      north: "south",
+    };
+    poses.set(a, {
+      facing,
+      partner: b,
+      gesture: receipt ? "offer" : "speak",
+      receipt,
+    });
+    poses.set(b, {
+      facing: opposite[facing],
+      partner: a,
+      gesture: receipt ? "receive" : "listen",
+      item,
+      receipt,
+    });
+  }
+  for (const e of events) {
+    if (e.day !== day || e.time !== time || !e.place || e.duringWalk) continue;
+    if (e.kind === "talk") {
+      pair(e.from, e.to, e.place, false);
+      continue;
+    }
+    const exchange =
+      e.kind === "action" &&
+      e.place === "中层食堂" &&
+      e.text.match(/^到中层食堂赴约，亲手接过(.+?)递来的(.+?)。$/);
+    if (exchange) pair(exchange[1], e.from, e.place, true, exchange[2]);
+  }
+  return poses;
+}
+export function drawReceivedItem(g, x, y, name) {
+  // Unrecognised objects keep the handover pose and retain their exact wording
+  // in the record. Each icon below depicts an item explicitly named on a receipt.
+  if (/豆荚/.test(name)) {
+    g.line(x - 3, y + 2, x + 2, y - 1, "#a3ad62", 2);
+    g.r(x - 1, y, 1, 1, "#d1cf82");
+    g.r(x + 2, y - 2, 2, 1, "#818850");
+  } else if (/手抄|一册/.test(name)) {
+    g.r(x - 3, y - 2, 6, 5, "#ddd2a9");
+    g.r(x - 2, y - 1, 4, 1, "#97906c");
+    g.r(x - 2, y + 1, 3, 1, "#97906c");
+  } else if (/汤/.test(name)) {
+    g.oval(x, y, 4, 2, "#c4baa0");
+    g.oval(x, y - 1, 3, 1, "#ab844f");
+    g.r(x - 2, y + 2, 4, 1, "#8f9179");
+  } else if (/扳手/.test(name)) {
+    g.line(x - 2, y + 2, x + 2, y - 2, "#bcc6aa", 2);
+    g.r(x + 2, y - 3, 1, 2, "#adbd9f");
+  } else if (/手灯|灯罩/.test(name)) {
+    g.r(x - 2, y - 3, 5, 6, "#687264");
+    g.r(x - 1, y - 2, 3, 3, "#d9be7a");
+  } else if (/灯线/.test(name)) {
+    g.line(x - 3, y - 1, x + 2, y + 1, "#b6ad88");
+    g.line(x - 3, y + 1, x + 1, y + 3, "#a68a66");
+  } else if (/干种子/.test(name)) {
+    g.r(x - 2, y - 2, 5, 4, "#b19b70");
+    g.r(x - 1, y - 3, 3, 1, "#d1bc8f");
+  }
+}

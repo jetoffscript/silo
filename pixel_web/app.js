@@ -41,6 +41,7 @@ let state = null,
   selected = "",
   tab = "live",
   limit = 5,
+  recordDay = 0,
   pending = false,
   run = null,
   timer = 0,
@@ -110,7 +111,7 @@ function offerEntry(){
 }
 $("entry-skip").onclick=dismissEntry;
 $("entry-shift").onclick=dismissEntry;
-$("entry-campaign").onclick=()=>act({type:"new",mode:"campaign"});
+$("entry-campaign").onclick=()=>act({type:"new",mode:"campaign",opening:"routine"});
 $("entry-load").onclick=()=>act({type:"load"},{message:"已恢复上次存档。"});
 $("first-rollcall").onclick=()=>act({type:"advance",target:"step"});
 function showFirstMorning(){
@@ -188,8 +189,27 @@ async function act(cmd, opts = {}) {
   }
   return ok;
 }
+function rememberReadingPosition() {
+  if (!state) return;
+  const reading = {mode:state.mode, seed:state.seed, revision:state.revision,
+    name:selected, floor:scene.floor, tab, day:recordDay, limit};
+  try {localStorage.setItem("silo-reading", JSON.stringify(reading));} catch {}
+}
+function previousReading(data) {
+  try {
+    const saved = JSON.parse(localStorage.getItem("silo-reading"));
+    if (saved && saved.mode === data.mode && saved.seed === data.seed &&
+        saved.revision === data.revision) return saved;
+  } catch {}
+  return null;
+}
+window.addEventListener("pagehide", rememberReadingPosition);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) rememberReadingPosition();
+});
 function apply(data, reset) {
   const old = state;
+  const reading = !old ? previousReading(data) : null;
   state = data;
   if(encounters.event&&(reset||!data.events.some(e=>e.id===encounters.event.id&&e.duringWalk)))returnToPresent();
   if(!$("entry").hidden && (data.revision>0||data.resumed))dismissEntry();
@@ -198,6 +218,7 @@ function apply(data, reset) {
     stop();
     selected = "";
     tab = "live";
+    recordDay = 0;
     limit = 5;
     scene.select("");
   }
@@ -214,6 +235,20 @@ function apply(data, reset) {
   scene.update(state.people, reset, state.map, state.day + "/" + state.time, Boolean(run && run.mode !== "play"));
   scene.setEnvironment(state.environment);
   scene.observe(state.events, state.day, state.time);
+  if (reading) {
+    if (data.people.some((p) => p.name === reading.name)) {
+      selected = reading.name;
+      scene.select(selected);
+    } else if ([1, 2, 3].includes(reading.floor)) {
+      scene.setFloor(reading.floor);
+      scene.draw();
+    }
+    if (["live", "inbox", "board", ...(selected ? ["follow"] : [])].includes(reading.tab)) {
+      tab = reading.tab;
+    }
+    recordDay = Number(reading.day) || 0;
+    limit = Math.max(5, Math.min(Number(reading.limit) || 5, data.events.length));
+  }
   drawShortcuts();
   drawOrders();
   showFirstMorning();
@@ -295,7 +330,7 @@ function drawOrders() {
       text = "本日交班已结算。可查阅值班记录，或推进至次日。";
     if (state.mode === "shift" && state.nextShift && !ended()) {
       const m = state.nextShift.minute;
-      text = `已签发，${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")} 点名。`;
+      text = `${state.nextShift.shifts === 3 ? "连续三班" : "试行一班"}已签发，${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")} 点名。`;
     }
     if (ended())
       text = state.shiftComplete ? "本班已经点名。" : "本次任期已结束。";
@@ -338,7 +373,7 @@ function showOutcome() {
   const actions = el("div", "dialog-actions");
   actions.append(
     button("同一开局再试", "secondary", () =>
-      act({type: "new", mode: state.mode, seed: state.seed}, {close: true, message: "同一种子的第一天已打开。"})
+      act({type: "new", mode: state.mode, seed: state.seed, opening: state.opening}, {close: true, message: "同一种子的第一天已打开。"})
     ),
     button("查看值班记录", "secondary", () => {
       dialog.close();
@@ -483,6 +518,7 @@ function follow(name) {
   scene.select(name);
   scene.reveal(name);
   tab = "follow";
+  recordDay = 0;
   limit = 5;
   drawFollow();
   drawRecords();
@@ -552,9 +588,15 @@ $("names").addEventListener("click", () => {
 });
 function chooseTab(value) {
   tab = value;
+  recordDay = 0;
   limit = 5;
   drawRecords();
 }
+$("record-day").onchange = () => {
+  recordDay = Number($("record-day").value);
+  limit = 5;
+  drawRecords();
+};
 function followed(e) {
   const list = (v) =>
     Array.isArray(v)
@@ -594,7 +636,21 @@ function drawRecords() {
     );
   const root = $("journal");
   root.replaceChildren();
-  let newest = list.slice().reverse();
+  const picker = $("record-day");
+  const days = [...new Set(list.map((e) => e.day))].sort((a, b) => b - a);
+  if (!days.includes(recordDay)) recordDay = 0;
+  const dayKey = days.join(",");
+  if (picker.dataset.days !== dayKey) {
+    picker.replaceChildren(new Option("全部日期", "0"));
+    for (const day of days) picker.add(new Option("第 " + day + " 天", String(day)));
+    picker.dataset.days = dayKey;
+  }
+  picker.value = String(recordDay);
+  picker.hidden = days.length < 2;
+  rememberReadingPosition();
+  // A walk may be reconstructed and logged after later events at the same stop.
+  const newest = list.filter((e) => !recordDay || e.day === recordDay)
+    .reverse().sort((a, b) => b.day - a.day || b.time.localeCompare(a.time));
   if (!newest.length) {
     root.append(
       el(
@@ -641,6 +697,17 @@ function drawRecords() {
     const proposal = state.proposals?.find((item) => item.source === e.id);
     if (proposal?.choices?.some((choice) => state.orders.some((order) => order.id === choice.id))) {
       content.append(button("答复这份提案", "small-quiet", () => openProposal(proposal)));
+    }
+    if (proposal && !proposal.choices?.length) {
+      const status = {
+        approved: "已批准，等18时核对现场交接。",
+        declined: "市长已答复，保留原工位。",
+        deferred: "暂缓至16时再议。",
+        completed: proposal.helper + (proposal.kind === "filter" ? "已交单清滤，水表已复测。" : "已实际签簿替班。"),
+        failed: "已批准，但交班未能落实。",
+        expired: "18:00 已过，市长未签发批准。",
+      }[proposal.status];
+      if (status) content.append(el("p", "proposal-result", status));
     }
     if(witnessed(e,state.map)){
       const b=button("回看这次路遇","encounter-link small-quiet",()=>inspectEncounter(e.id,b),"eye");
@@ -755,8 +822,13 @@ scene.onInspect=(kind,floor)=>{
   const stage=env.board;
   showDialog(["","下层","中层","上层"][floor]+"换班板");
   const tag={petition:"petition",resolution:"resolution",takeover:"resolution"}[stage];
-  const record=tag?state.board.findLast(e=>e.tag===tag):state.board.at(-1);
-  if(record)body.append(objectRecord(record));
+  const place = ["", "下层换班板", "中层换班板", "上层换班板"][floor];
+  const local = state.board.filter((entry) => !entry.postedAt || entry.postedAt === place);
+  const priority = tag && local.findLast((entry) => entry.tag === tag);
+  if (priority) body.append(objectRecord(priority));
+  for (const entry of local.filter((entry) => entry !== priority).slice(-3).reverse()) {
+    body.append(objectRecord(entry));
+  }
   if(stage==="takeover"){
     const receipt=state.events.findLast(e=>e.day===state.day&&e.kind==="report"&&e.text.startsWith("18时交班实录"));
     if(receipt)body.append(objectRecord(receipt));
@@ -775,8 +847,14 @@ function newGame(initial = "shift") {
     ["shift", "接手排班", "第 2 天 08:13 · 排班切片"],
     ["campaign", "十天任期", "第 1 天 · 从头上任"],
   ];
+  const opening = el("select");
+  opening.add(new Option("随世界种子", "seed"));
+  opening.add(new Option("常规交班 · 蓄水四格", "routine"));
+  opening.add(new Option("爆管次日 · 蓄水一格，三人欠休", "rupture"));
+  const openingField = label("上任时的地堡", opening);
   function setMode(m) {
     mode = m;
+    openingField.hidden = m !== "campaign";
     for (const child of options.children)
       child.setAttribute("aria-pressed", String(child.dataset.mode === m));
   }
@@ -787,7 +865,7 @@ function newGame(initial = "shift") {
     options.append(choice);
   }
   setMode(initial);
-  f.append(options);
+  f.append(options, openingField);
   const seed = el("input");
   seed.type = "number";
   seed.min = "0";
@@ -812,6 +890,7 @@ function newGame(initial = "shift") {
   f.onsubmit = (e) => {
     e.preventDefault();
     const cmd = { type: "new", mode };
+    if (mode === "campaign") cmd.opening = opening.value;
     if (seed.value !== "") cmd.seed = Number(seed.value);
     act(cmd, { close: true, message: "新一局已开始。" });
   };

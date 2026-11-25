@@ -211,7 +211,7 @@ class CampaignTests(unittest.TestCase):
         self.assertIsNone(game.snapshot()['outcome'])
 
     def test_final_handoff_can_lose_on_day_ten(self):
-        game = Campaign(2)
+        game = Campaign(5)
         for day in range(1, 11):
             order(game, 'water' if day < 7 else 'extend')
             s = advance(game, 'day')
@@ -304,6 +304,18 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual({h['owner'] for h in g.data['handovers'][-2:]}, {'市政'})
         self.assertFalse(g.data['damage']['active'])
 
+    def test_opening_conditions_can_be_replayed_independently_of_seed(self):
+        for seed in (18, 23, 847):
+            calm = Campaign(seed, opening='routine')
+            damaged = Campaign(seed, opening='rupture')
+            self.assertEqual(calm.snapshot()['opening'], 'routine')
+            self.assertEqual(damaged.snapshot()['opening'], 'rupture')
+            self.assertIsNone(calm.data['damage'])
+            self.assertTrue(damaged.data['damage']['active'])
+            self.assertEqual(damaged.snapshot(), Campaign.restore(damaged.dump()).snapshot())
+        with self.assertRaises(ValueError):
+            Campaign(18, opening='missing')
+
     def test_quiet_baseline_and_emergency_opportunity_are_public(self):
         calm = Campaign(18)
         tense = Campaign(23)
@@ -314,6 +326,93 @@ class CampaignTests(unittest.TestCase):
         for n, p in tense.people.items():
             if p['debt']:
                 self.assertTrue(any('欠休' in m['text'] for m in p['memory']))
+
+    def test_local_water_readings_raise_a_limited_counteroffer_and_cost_time(self):
+        g = Campaign(18)
+        until(g, 6, 14)
+        offer = next(p for p in g.snapshot()['proposals'] if p.get('kind') == 'filter' and p['day'] == 6)
+        helper = offer['helper']
+        self.assertIn('两次', offer['text'])
+        self.assertTrue(
+            any(m['tag'] == 'filter_witness' and m['day'] == 5 for m in g.people[offer['from']]['memory'])
+        )
+        wet, quiet, formal = (Campaign.restore(g.dump()) for _ in range(3))
+        order(wet, next(c['id'] for c in offer['choices'] if c['decision'] == 'approved'))
+        order(formal, 'water')
+        self.assertEqual(wet.data['water'], quiet.data['water'])
+        for world in (wet, quiet, formal):
+            advance(world, 'shift')
+        self.assertEqual(wet.data['water'], quiet.data['water'] + 1)
+        self.assertGreater(formal.data['water'], wet.data['water'])
+        self.assertEqual(wet.people[helper]['place'], '中层水渠')
+        self.assertLess(wet.people[helper]['energy'], quiet.people[helper]['energy'])
+        self.assertEqual(wet.snapshot()['proposals'][-1]['status'], 'completed')
+
+    def test_routine_persistent_redline_can_be_negotiated_before_new_dispatch(self):
+        g = Campaign(8)
+        until(g, 8, 16)
+        self.assertTrue(any(e.get('tag') == 'petition' and '多日' in e['text'] for e in g.data['log']))
+        self.assertIsNone(g.data['outcome'])
+        rescue = Campaign.restore(g.dump())
+        advance(g, 'day')
+        advance(g, 'shift')
+        self.assertFalse(g.data['outcome']['won'])
+        order(rescue, 'water')
+        advance(rescue, 'shift')
+        advance(rescue, 'day')
+        advance(rescue, 'shift')
+        self.assertIsNone(rescue.data['outcome'])
+        calm = Campaign(18)
+        for _ in range(10):
+            order(calm, 'water')
+            advance(calm, 'day')
+        self.assertFalse(any(p.get('kind') == 'filter' for p in calm.snapshot()['proposals']))
+
+    def test_last_minute_formal_clean_preempts_short_shift_and_preserves_water_math(self):
+        g = Campaign(18)
+        until(g, 6, 14)
+        row = next(p for p in g.snapshot()['proposals'] if p.get('kind') == 'filter')
+        order(g, next(c['id'] for c in row['choices'] if c['decision'] == 'approved'))
+        until(g, 6, 16)
+        before = g.data['water']
+        order(g, 'water')
+        advance(g, 'shift')
+        # Both helpers and the duty on the same filter would otherwise claim the same inlet.
+        self.assertEqual(g.data['water'], min(6, before + 3))
+        self.assertEqual(g.snapshot()['proposals'][-1]['status'], 'failed')
+        self.assertFalse(any(e.get('socialAction') == 'filtered' and e['day'] == 6 for e in g.data['log']))
+
+    def test_claims_without_corroboration_can_end_with_one_layer_still_governing(self):
+        g = Campaign(18)
+        until(g, 8, 16)
+        self.assertTrue(any(e.get('tag') == 'local_petition' for e in g.snapshot()['board']))
+        self.assertIsNone(g.data['petition'])
+        self.assertTrue(
+            any(
+                '原单' in e['text']
+                for e in g.data['log']
+                if e['from'] == '陈冬' and e.get('socialAction') == 'hold_dispatch'
+            )
+        )
+        while not g.data['outcome']:
+            advance(g, 'day')
+        self.assertTrue(g.data['outcome']['won'])
+        self.assertTrue(all(h['owner'] == '市政' for h in g.data['handovers']))
+
+    def test_at_1600_verified_cross_layer_takeover_can_still_be_reversed(self):
+        g = Campaign(8)
+        until(g, 9, 16)
+        self.assertIsNotNone(g.data['resolution'])
+        self.assertIsNone(g.data['outcome'])
+        saved = g.dump()
+        rescued = Campaign.restore(saved)
+        order(rescued, 'water')
+        advance(rescued, 'shift')
+        self.assertIsNone(rescued.data['outcome'])
+        self.assertTrue(all(r['owner'] == '市政' for r in rescued.data['handovers'][-2:]))
+        advance(g, 'shift')
+        self.assertFalse(g.data['outcome']['won'])
+        self.assertEqual(len({r['who'] for r in g.data['handovers'][-2:]}), 2)
 
     def test_endings_reject_changes_and_bad_actions_are_atomic(self):
         game = Campaign(0)
@@ -327,6 +426,7 @@ class CampaignTests(unittest.TestCase):
                 game.act(action)
             self.assertEqual(old, game.dump())
         while not game.snapshot()['outcome']:
+            order(game, 'water')
             advance(game, 'day')
         self.assertTrue(game.snapshot()['outcome']['won'])
         old = game.dump()

@@ -7,8 +7,10 @@ from checkpoint import restore_data, snapshot
 from game import Game
 from world import ROSTER
 from pixel_space import arrive, layout, route
-from term import ONE, THREE
-from pixel_mail import compose
+from term import DURATIONS, ONE, THREE
+from council import PILOT
+import re
+from pixel_mail import compose, physical_request
 from memory import recall
 
 ROOT = Path(__file__).resolve().parent
@@ -63,6 +65,24 @@ class Shift:
         self.log.truncate()
         self.observe_board()
 
+    def agreement_answer(self, name, question):
+        if not re.search(r'协调[席时会]|原(?:来)?(?:的)?约定|原提案|原协议|联班修订案', question):
+            return None
+        if not re.search(r'[？?]|原话|多久|期限|几班|几天|转述|亲自|告诉我|请说', question):
+            return None
+        council, term = self.game.council, self.game.term
+        if name in council.pilot_signers:
+            role = '这份修订案是我提出并签署的' if name == council.petitioner else '我签署了这份修订案'
+            answer = f'{role}。原文是「{PILOT}」'
+        elif len(term.sources.get(name, ())) > 1:
+            source = term.sources[name][-2]
+            answer = f'我听{source}转述，原约定是「{PILOT}」'
+        else:
+            return '我没有亲自签这份约定，手头也没有同事转来的原话。'
+        if term.command and name in term.crew:
+            answer += '我后来收到的市长排班单写的是' + ('试行一班。' if term.command == ONE else '连续三班。')
+        return answer
+
     def act(self, cmd):
         g = self.game
         places = {n:p.location for n,p in g.world.people.items()}
@@ -78,7 +98,7 @@ class Shift:
             p = g.world.people[name]
             history = [m['content'] for m in g.history[name][1:-1]]
             context = [f"我在{p.location}，担任{ROSTER[name]['岗位']}。", *recall(p.observations,body), *history[-4:]]
-            answer = compose(g.respond,name,body,context)
+            answer = physical_request(body, p.location) or self.agreement_answer(name, body) or compose(g.respond,name,body,context)
             if answer:
                 g.history[name].append({'role':'assistant','content':answer})
                 g.record_mail(name,'市长',answer,'reply')
@@ -121,5 +141,5 @@ class Shift:
         if g.term.command:
             _,d,_,hm=g.clock(g.term.start+4-g.minutes).split()
             hh,mm=map(int,hm.split(':'))
-            next_shift=dict(day=int(d),minute=hh*60+mm)
+            next_shift=dict(day=int(d),minute=hh*60+mm, shifts=DURATIONS[g.term.command])
         return dict(map=layout(),mode='shift',seed=g.decision_seed,day=int(day),time=time,minute=h*60+m,people=people,events=list(self.events),inbox=[e for e in self.events if e['to']=='市长'],board=[e for e in self.events if e['kind']=='notice'],orders=[] if g.term.command else [dict(id='one',label=ONE),dict(id='three',label=THREE)],shiftComplete=g.term.closed,nextShift=next_shift,outcome=None,backend='本机 Qwen · 居民独立推理',briefing=g.reports[-1][1] if g.term.closed else '三层代表签下原约定：联合值班先试行一班，到点各部门可恢复原班。签发四分钟后点名。')

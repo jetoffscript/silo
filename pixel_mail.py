@@ -35,3 +35,14 @@ def compose(respond, name, letter, context):
         if restates_question(letter,answer):
             return ''
     return answer
+
+
+def physical_request(letter, place):
+    """A note about moving a thing cannot serve as the actual transfer."""
+    if re.search(r'转告|转达|捎话|原话|昨天|昨晚|前天|是否已经|有没有|放在哪|放到哪', letter):
+        return None
+    move = re.search(r'(?:把|将)(?P<item>[^，。：:？！?]{1,28}?)(?:放[到在进回]|送[到去回]|拿[到去回]|搬[到去进回]|带[到去回])', letter)
+    if not move:
+        return None
+    item = move['item'].strip('「」“” ')
+    return f'我在{place}，还没有这趟运送“{item}”的交接单。要去哪里跟谁领件？'

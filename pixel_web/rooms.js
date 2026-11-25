@@ -1,6 +1,22 @@
 // Twenty-pixel tiles leave enough space for the doors, paths and individual tools
 // to read in a single overview. Room furnishings sit along the service walls.
+import { lampBench, publicLamps, paintLampRack, paintBenchLamps } from "./workshop.js";
 import { painter, random } from "./sprites.js";
+import {
+  shaftWorkshop,
+  pottingBench,
+  floorCharacter,
+  archiveRunner,
+  trellis,
+  driveTrain,
+  readingNook,
+  archiveShelves,
+  patchBay,
+  bunkCurtains,
+  hallFinish,
+  greenhouseWall,
+  serviceWall,
+} from "./scenery.js";
 export const TILE = 20;
 export const departments = { 1: "机械部", 2: "农场", 3: "IT 部" };
 const schemes = {
@@ -221,29 +237,6 @@ function turbine(g, x, y, rad) {
   }
   g.oval(x, y, 3, 3, "#a5b1a0");
 }
-function pump(g, x, y) {
-  block(g, x, y, 63, 27, "#676c59", "#4b5043");
-  pipe(g, x - 7, y + 9, 76, 6, true, "#97785a");
-  for (let i = 0; i < 2; i++) {
-    const xx = x + 13 + i * 28;
-    g.oval(xx, y + 11, 11, 10, ink);
-    g.oval(xx, y + 10, 10, 9, "#879083");
-    wheel(g, xx, y + 10, 7);
-  }
-  g.r(x + 5, y + 22, 52, 2, "#aa9868");
-}
-function rack(g, x, y, n = 3) {
-  for (let i = 0; i < n; i++) {
-    const xx = x + i * 15;
-    block(g, xx, y, 14, 28, "#465956", "#384745", "#202e2a", "#8b9e8e");
-    for (let j = 0; j < 4; j++) {
-      const yy = y + 3 + j * 5;
-      g.r(xx + 2, yy, 10, 4, "#293e3b");
-      g.r(xx + 3, yy + 1, 4, 1, "#647d70");
-      g.r(xx + 9, yy + 1, 2, 1, j % 3 ? "#a5ce88" : "#cca86e");
-    }
-  }
-}
 function lamp(g, x, y, w, col) {
   g.r(x - 1, y, w + 2, 4, "#2d3a2d");
   g.r(x, y + 1, w, 1, "#9ba28a");
@@ -274,14 +267,11 @@ function board(g, x, y) {
   for (let n = 0; n < 3; n++) paper(g, x + 2 + 7 * n, y + 3 + (n % 2));
 }
 const designs = {
-  机械部: (g, x, y, w) => {
-    desk(g, x, y, w - 20, true);
-    board(g, x + w - 26, y - 1);
-    pipe(g, x, y + 21, w - 8, 4, true, "#9b7f5c");
-  },
+  机械部: shaftWorkshop,
   机械部夜班室: (g, x, y, w) => {
     bed(g, x, y, 18, 33);
     bed(g, x + 23, y, 18, 33);
+    bunkCurtains(g, x, y);
     cabinets(g, x + w - 23, y, 12, 2);
   },
   机械部工具间: (g, x, y, w) => {
@@ -293,11 +283,7 @@ const designs = {
     }
     box(g, x + w - 15, y + 23, 13, 11);
   },
-  下层泵房: (g, x, y) => {
-    pump(g, x, y + 2);
-    tank(g, x + 78, y + 14);
-    pipe(g, x + 80, y - 2, 5, 28, false, "#986e50");
-  },
+  下层泵房: driveTrain,
   下层工单室: (g, x, y, w) => {
     desk(g, x, y, w - 26);
     cabinets(g, x + w - 25, y, 12, 2);
@@ -323,11 +309,7 @@ const designs = {
     for (let i = 0; i < 4; i++) box(g, x + i * 20, y + (i % 2) * 4, 19, 15, i);
     box(g, x + w - 18, y + 23);
   },
-  农场值班室: (g, x, y, w) => {
-    desk(g, x, y, w - 24, true);
-    pots(g, x + w - 23, y + 3, 23, 0);
-    board(g, x + 1, y + 24);
-  },
+  农场值班室: pottingBench,
   中层食堂: (g, x, y, w) => {
     block(g, x, y, w, 13, "#8d9180", "#5e6e5d");
     for (let i = 0; i < 3; i++) {
@@ -342,21 +324,13 @@ const designs = {
     tank(g, x + w - 8, y + 42, 7, 10);
     pipe(g, x + w - 9, y + 22, 4, 18, false, "#98a280");
   },
-  中层苗圃: (g, x, y, w) => {
-    pots(g, x, y + 6, w - 3, 0);
-    pots(g, x + 6, y + 26, w - 17, 2);
-    lamp(g, x + 10, y - 2, w - 23, "#efe7a5");
-  },
+  中层苗圃: (g, x, y, w) => trellis(g, x, y, w, "seed"),
   中层仓房: (g, x, y, w) => {
     for (let i = 0; i < 4; i++) box(g, x + i * 19, y + 1, 17, 16, i % 2);
     box(g, x, y + 20, 18, 13);
     box(g, x + w - 22, y + 20, 20, 12, 1);
   },
-  中层种植区: (g, x, y, w) => {
-    pots(g, x, y + 5, w - 1, 1);
-    pots(g, x + 3, y + 24, w - 4, 0);
-    lamp(g, x + 7, y - 2, w - 15, "#f6df95");
-  },
+  中层种植区: (g, x, y, w) => trellis(g, x, y, w, "fruit"),
   中层种子库: (g, x, y, w) => {
     bookcase(g, x, y, w, 2);
     for (let i = 0; i < 3; i++) box(g, x + i * 17, y + 21, 15, 10, 1);
@@ -366,10 +340,7 @@ const designs = {
     cabinets(g, x + w - 24, y + 1, 12, 2);
     pots(g, x + 1, y + 28, 18, 0);
   },
-  上层档案室: (g, x, y, w) => {
-    bookcase(g, x, y, w);
-    bookcase(g, x, y + 22, w - 18, 2);
-  },
+  上层档案室: archiveShelves,
   上层登记台: (g, x, y, w) => {
     desk(g, x, y, w, true);
     cabinets(g, x + w - 23, y + 23, 12, 2);
@@ -379,12 +350,7 @@ const designs = {
     for (let i = 0; i < 3; i++) lamp(g, x + 4 + i * 17, y + 4, 13, "#ede1a4");
     box(g, x + 2, y + 23, 23, 14, 2);
   },
-  上层线路间: (g, x, y, w) => {
-    rack(g, x, y, 4);
-    pipe(g, x + w - 10, y + 2, 5, 33, false, "#82a9a3");
-    for (let i = 0; i < 3; i++)
-      g.line(x + 5 + i * 14, y + 28, x + 7 + i * 14, y + 33, "#9b8963");
-  },
+  上层线路间: patchBay,
   上层文书室: (g, x, y, w) => {
     desk(g, x, y, w - 17);
     bookcase(g, x + w - 16, y, 16);
@@ -401,8 +367,8 @@ const designs = {
     g.r(x + 7, y + 20, 1, 5, "#9d916c");
   },
   上层资料室: (g, x, y, w) => {
-    bookcase(g, x, y, w, 3);
-    cabinets(g, x + w - 32, y + 22, 16, 2);
+    bookcase(g, x, y, w - 20, 3);
+    readingNook(g, x, y + 25, w - 4);
   },
 };
 function floorTile(g, x, y, scheme, seed, hall) {
@@ -529,10 +495,15 @@ export function buildFloor(data, width, height) {
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
       const tile = tiles[y][x];
-      if (tile === "#") barrier(g, x, y, tiles, p);
-      else if (tile === "+") door(g, x, y, p);
+      if (tile === "#") {
+        const across = tiles[y][x - 1] === "#" || tiles[y][x + 1] === "#";
+        if (data.floor === 2) greenhouseWall(g, x, y, TILE, across);
+        else if (data.floor === 3) serviceWall(g, x, y, TILE, across);
+        else barrier(g, x, y, tiles, p);
+      } else if (tile === "+") door(g, x, y, p);
       else if (tile === "=") stair(g, x, y, p);
     }
+  floorCharacter(g, data, TILE);
   for (const s of data.sites) {
     const design = designs[s.name];
     if (!design) continue;
@@ -545,7 +516,12 @@ export function buildFloor(data, width, height) {
     design(g, x, y, w);
     extraFurnishings(g, s, a, p);
     const center = ((a.left + a.right + 1) * TILE) / 2;
-    lamp(g, center - 12, a.top * TILE - 5, 24, p.light);
+    const lampWidth = /种植区|苗圃/.test(s.name)
+      ? w - 12
+      : /档案室|资料室/.test(s.name)
+        ? 14
+        : 24;
+    lamp(g, center - lampWidth / 2, a.top * TILE - 5, lampWidth, p.light);
     lightPool(g, center, y + 12, p.light, 57);
     signs.push({
       name: s.name,
@@ -565,20 +541,13 @@ export function buildFloor(data, width, height) {
       g.oval(s.x * TILE + 7, (s.y - 1) * TILE + 8, 4, 3, cream);
       g.oval(s.x * TILE + 26, (s.y - 1) * TILE + 8, 4, 3, cream);
     }
-    if (s.name === "中层种植区" || s.name === "中层苗圃") {
-      pots(
-        g,
-        (a.right + 1) * TILE - 19,
-        y + 49,
-        14,
-        s.name === "中层苗圃" ? 0 : 1,
-      );
-      pots(g, a.left * TILE + 3, y + 50, 14, 2);
-    }
     if (s.name === "下层泵房")
       pipe(g, (a.right + 1) * TILE - 12, y + 24, 6, 48, false, p.pipe);
   }
   const commons = sharedSpace(g, data);
+  hallFinish(g, data.floor, TILE, width);
+  const landing = tiles.findIndex((row) => row.includes("="));
+  if (landing >= 0) stair(g, tiles[landing].indexOf("="), landing, p);
   signs.push(...commons);
 
   const shade = g.c.createRadialGradient(
@@ -656,6 +625,7 @@ function pattern(g, s, a, p) {
     fill("#8c79572b");
     g.r(left + 5, top + 5, w - 10, h - 10, "#9c91711c");
   }
+  if (/档案室|资料室/.test(s.name)) archiveRunner(g, left, top, w, h);
   const shade = c.createLinearGradient(left, top, left + w, top + h);
   shade.addColorStop(0, "#16281e50");
   shade.addColorStop(0.45, "#21352a00");
@@ -716,14 +686,6 @@ function extraFurnishings(g, s, a, p) {
     box(g, east, south - 4, 15, 13, 2);
     box(g, east - 16, south, 14, 10, 1);
   }
-  if (/种植区|苗圃/.test(s.name)) {
-    for (let j = 0; j < 2; j++) {
-      const xx = j === 0 ? x + 2 : east;
-      pots(g, xx, south - 4, 14, s.name === "中层种植区" ? 1 : 0);
-    }
-    g.r(x + 20, y + 51, w - 40, 2, "#92a176");
-    g.r(x + 21, y + 53, w - 42, 1, "#636e4d");
-  }
   if (/夜班室|休息室/.test(s.name)) {
     bench(g, x + 1, south, 26);
     box(g, east, y + 45, 13, 11);
@@ -734,8 +696,10 @@ function extraFurnishings(g, s, a, p) {
     cabinetFood(g, east, south);
     bench(g, x + 3, south, 22);
   }
-  lamp(g, x + w - 16, y + 21, 12, p.light);
-  lightPool(g, x + w - 11, y + 27, p.light, 27);
+  if (/夜班室|休息室|登记台|食堂|工单室/.test(s.name)) {
+    lamp(g, x + w - 16, y + 21, 12, p.light);
+    lightPool(g, x + w - 11, y + 27, p.light, 27);
+  }
 }
 function cabinetFood(g, x, y) {
   block(g, x, y, 16, 14, "#89917b", "#5c6858");
@@ -1108,6 +1072,18 @@ export function environmentLayer(data, width, height, env) {
     const site = data.sites.find((s) => s.name.endsWith("换班板"));
     if (site) board(g, site.x * TILE - 2, (site.y - 1) * TILE + 4);
     return { canvas, objects };
+  }
+  if (data.floor === 1) {
+    const lamps = publicLamps(env);
+    const tools = data.sites.find(s => s.name === "机械部工具间");
+    if (tools) {
+      const room = roomAt(tools, data.tiles);
+      const width = (room.right - room.left + 1) * TILE - 12;
+      objects.push(paintLampRack(g,room.left*TILE+6,room.top*TILE+6,width,lamps));
+    }
+    const bench = data.sites.find(s => s.name === lampBench);
+    const onBench = lamps.filter(lamp => lamp.place === lampBench);
+    if (bench && onBench.length) objects.push(paintBenchLamps(g,bench,TILE,onBench));
   }
   if (
     data.floor === 2 &&

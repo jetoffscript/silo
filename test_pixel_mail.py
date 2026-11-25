@@ -17,3 +17,11 @@ class Replies(unittest.TestCase):
         question='你愿意再借一班吗？'
         self.assertFalse(restates_question(question,'愿意，不过谁来替我的晚班？'))
         self.assertEqual(compose(lambda _:question,'林禾',question,[]),'')
+
+    def test_delivery_of_physical_goods_needs_an_actual_custody_record(self):
+        from pixel_mail import physical_request
+        for letter in ('请把蓝布包放到资料室第二层架上。','能帮我把那盏灯送去工具间吗？'):
+            self.assertIsNotNone(physical_request(letter, '上层文书室'))
+        self.assertIsNone(physical_request('你昨天把灯放在哪里了？','下层工具间'))
+        self.assertIsNone(physical_request('请转告孟兰：把蓝布包放到架上。','下层泵房'))
+        self.assertIsNone(physical_request('请把原话发给我。','中层食堂'))
