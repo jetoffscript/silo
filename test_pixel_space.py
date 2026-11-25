@@ -26,3 +26,16 @@ class FloorPlanTests(unittest.TestCase):
         self.assertEqual({a,b},{'甲','乙'})
         self.assertEqual(p['floor'],1)
         self.assertGreater(tick,0)
+
+    def test_diners_take_separate_adjacent_spots_and_keep_the_table_in_the_same_room(self):
+        from pixel_space import arrive
+        host = arrive('周梨', '中层食堂', [])
+        guest = arrive('阿岚', '中层食堂', [host])
+        self.assertEqual((host['x'],host['y']), (9,4))
+        self.assertEqual((guest['x'],guest['y']), (10,4))
+        group = [host, guest]
+        for _ in range(6):
+            arriving = arrive('阿岚', '中层食堂', group)
+            self.assertNotIn(arriving, group)
+            self.assertTrue(6 < arriving['x'] < 12 and arriving['y'] < 7)
+            group.append(arriving)

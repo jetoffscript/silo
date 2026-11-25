@@ -6,7 +6,7 @@ from pathlib import Path
 from checkpoint import restore_data, snapshot
 from game import Game
 from world import ROSTER
-from pixel_space import layout, position, route
+from pixel_space import arrive, layout, route
 from term import ONE, THREE
 
 ROOT = Path(__file__).resolve().parent
@@ -22,6 +22,11 @@ class Shift:
         self.events = saved['events'] if saved else []
         self.readers = saved['readers'] if saved else {}
         self.routes = saved.get('routes', {}) if saved else {}
+        self.positions = {}
+        for name, resident in self.game.world.people.items():
+            path = self.routes.get(name)
+            tile = path[-1] if path else arrive(name, resident.location, self.positions.values())
+            self.positions[name] = tile
         if not saved:
             for mail in self.game.mayor_mail:
                 self.record('report' if mail['to'] == '市长' else 'letter', mail['from'], mail['to'], mail['text'], mail['time'])
@@ -58,7 +63,7 @@ class Shift:
 
     def act(self, cmd):
         g = self.game
-        origins = {n:position(n,p.location) for n,p in g.world.people.items()}
+        places = {n:p.location for n,p in g.world.people.items()}
         kind = cmd['type']
         if g.term.closed:
             raise ValueError('本班点名已完成，可读档重玩或开启十天任期。')
@@ -88,7 +93,13 @@ class Shift:
         else:
             raise ValueError('当前无法办理这个动作。')
         self.collect()
-        self.routes = {n:route(origins[n],position(n,p.location)) for n,p in g.world.people.items()}
+        stationary = {n:self.positions[n] for n,p in g.world.people.items() if p.location == places[n]}
+        destinations = dict(stationary)
+        for n,p in g.world.people.items():
+            if n not in stationary:
+                destinations[n] = arrive(n, p.location, destinations.values())
+        self.routes = {n:route(self.positions[n],tile) for n,tile in destinations.items()}
+        self.positions = destinations
 
     def dump(self):
         return dict(game=snapshot(self.game),events=self.events,readers=self.readers,routes=self.routes)
@@ -100,8 +111,8 @@ class Shift:
         people=[]
         for name,p in g.world.people.items():
             r=ROSTER[name]
-            floor=next((f for word,f in [('中层',2),('农场',2),('下层',1),('机械',1),('上层',3)] if word in p.location),{'IT部':3,'机械部':1,'农场':2}[r['部门']])
-            anchor = position(name,p.location)
+            anchor = self.positions[name]
+            floor = anchor['floor']
             people.append(dict(position=anchor,route=self.routes.get(name,[anchor]),name=name,role=r['岗位'],dept=r['部门'],place=p.location,floor=floor,activity='在联班岗位值班' if name in g.term.arrived else '值守'+p.location))
         next_shift=None
         if g.term.command:

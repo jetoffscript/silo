@@ -107,3 +107,29 @@ def encounters(routes):
                     continue
                 seen.add(pair)
                 yield *pair,tick,point((f,x,y))
+
+
+def arrive(name, place, occupied):
+    """Reserve the closest free floor tile within the destination room.
+
+    Doorways delimit rooms. For an open landing the search stays within three
+    tiles of the site, so a queue never moves to the other end of the floor.
+    Existing people supply their actual coordinates, including earlier arrivals.
+    """
+    anchor = position(name, place)
+    f, x, y = anchor['floor'], anchor['x'], anchor['y']
+    busy = {(p['x'], p['y']) for p in occupied if p['floor'] == f}
+    queue = deque([(x, y, 0)])
+    visited = {(x, y)}
+    while queue:
+        cx, cy, distance = queue.popleft()
+        if (cx, cy) not in busy:
+            return point((f, cx, cy))
+        if distance == 3:
+            continue
+        for nx, ny in ((cx+1,cy),(cx-1,cy),(cx,cy+1),(cx,cy-1)):
+            if (nx, ny) in visited or TILES[ny][nx] != '.':
+                continue
+            visited.add((nx, ny))
+            queue.append((nx, ny, distance+1))
+    return anchor
