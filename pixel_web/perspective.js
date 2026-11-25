@@ -1,0 +1,56 @@
+// Only the server decides which records reach the player's seat.
+export function updatePerspective(state, switchTo) {
+  let select = document.getElementById("perspective");
+  if (!select) {
+    select = document.createElement("select");
+    select.id = "perspective";
+    select.setAttribute("aria-label", "观察视角");
+    select.title = "旁听可查看居民私信；市长只能查看公开活动和自己的通信。";
+    for (const [value, text] of [["observer", "自由旁听"], ["mayor", "市长视角"]]) {
+      select.add(new Option(text, value));
+    }
+    document.querySelector(".file-menu").prepend(select);
+  }
+  select.value = state.perspective || "observer";
+  select.onchange = async () => {
+    select.disabled = true;
+    try {
+      const ok = await switchTo(select.value);
+      if (!ok) select.value = state.perspective || "observer";
+    } finally {
+      select.disabled = false;
+    }
+  };
+}
+
+export function showSource(content, event, events) {
+  if (!event.because) return;
+  const byId = new Map(events.map((item) => [item.id, item]));
+  const chain = [];
+  const visited = new Set([event.id]);
+  let source = byId.get(event.because);
+  while (source && !visited.has(source.id)) {
+    chain.push(source);
+    visited.add(source.id);
+    source = byId.get(source.because);
+  }
+  if (!chain.length) return;
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = chain.length === 1 ? "当时怎么说的" : "这件事是怎么传来的";
+  details.append(summary);
+  for (const entry of chain.reverse()) {
+    const quote = document.createElement("p");
+    const recipient = entry.to ? ` → ${entry.to}` : "";
+    quote.textContent = `第${entry.day}天 ${entry.time} · ${entry.from}${recipient}　${entry.text}`;
+    details.append(quote);
+  }
+  content.append(details);
+}
+
+export function closingLetter(inbox, day) {
+  // The city's last meter reading is already an addressed, signed document.
+  return inbox.findLast((event) => event.day === day &&
+    event.kind === "letter" && event.to === "市长" &&
+    /^水表还剩\d+格/.test(event.text));
+}
