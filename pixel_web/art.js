@@ -52,8 +52,12 @@ export class SiloMap {
     this.onPick = onPick;
     this.buttons = new Map();
     this.signs = new Map();
-    this.layers=new Map();this.objectButtons=new Map();this.environmentKey=null;
-    this.objects=document.createElement("div");this.objects.id="map-objects";this.canvas.parentElement.append(this.objects);
+    this.layers = new Map();
+    this.objectButtons = new Map();
+    this.environmentKey = null;
+    this.objects = document.createElement("div");
+    this.objects.id = "map-objects";
+    this.canvas.parentElement.append(this.objects);
     this.faces = new Map();
     this.routes = new Map();
     this.selected = "";
@@ -112,7 +116,8 @@ export class SiloMap {
       panel.focus({ preventScroll: true });
     };
     panel.addEventListener("keydown", (e) => {
-      if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest(".map-object")) return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest(".map-object"))
+        return;
       if (e.key === "PageUp" || e.key === "PageDown") {
         e.preventDefault();
         switchBy(e.key === "PageUp" ? 1 : -1);
@@ -231,28 +236,47 @@ export class SiloMap {
     for (const b of this.tabs.children)
       b.setAttribute("aria-pressed", String(+b.dataset.floor === f));
     this.tags.replaceChildren(...(this.signs.get(f) || []));
-    this.objects.replaceChildren(...(this.objectButtons.get(f)||[]));
+    this.objects.replaceChildren(...(this.objectButtons.get(f) || []));
     this.container.dataset.floor = String(f);
   }
-  setEnvironment(environment){
-    if(!this.mapData)return;
-    const env=environment?{water:environment.water,board:environment.board}:null,key=JSON.stringify(env);
-    if(key===this.environmentKey)return;
-    this.environmentKey=key;
-    for(const floor of this.mapData.floors){
-      const result=environmentLayer(floor,this.width,this.height,env);this.layers.set(floor.floor,result.canvas);
-      const buttons=result.objects.map(o=>{
-        const b=document.createElement("button");b.type="button";b.className="map-object";b.dataset.object=o.kind;b.title=o.label;b.setAttribute("aria-label",o.label);
-        b.style.left=o.x/this.canvas.width*100+"%";b.style.top=o.y/this.canvas.height*100+"%";b.style.width=o.w/this.canvas.width*100+"%";b.style.height=o.h/this.canvas.height*100+"%";
-        b.onclick=()=>this.onInspect?.(o.kind,floor.floor);return b;
-      });this.objectButtons.set(floor.floor,buttons);
+  setEnvironment(environment) {
+    if (!this.mapData) return;
+    const env = environment
+        ? { water: environment.water, board: environment.board }
+        : null,
+      key = JSON.stringify(env);
+    if (key === this.environmentKey) return;
+    this.environmentKey = key;
+    for (const floor of this.mapData.floors) {
+      const result = environmentLayer(floor, this.width, this.height, env);
+      this.layers.set(floor.floor, result.canvas);
+      const buttons = result.objects.map((o) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "map-object";
+        b.dataset.object = o.kind;
+        b.title = o.label;
+        b.setAttribute("aria-label", o.label);
+        b.style.left = (o.x / this.canvas.width) * 100 + "%";
+        b.style.top = (o.y / this.canvas.height) * 100 + "%";
+        b.style.width = (o.w / this.canvas.width) * 100 + "%";
+        b.style.height = (o.h / this.canvas.height) * 100 + "%";
+        b.onclick = () => this.onInspect?.(o.kind, floor.floor);
+        return b;
+      });
+      this.objectButtons.set(floor.floor, buttons);
     }
-    this.objects.replaceChildren(...(this.objectButtons.get(this.floor)||[]));this.draw();
+    this.objects.replaceChildren(...(this.objectButtons.get(this.floor) || []));
+    this.draw();
   }
   setMap(map) {
     const key = JSON.stringify(map);
     if (key === this.mapKey) return;
-    this.mapKey = key;this.mapData=map;this.environmentKey=null;this.layers.clear();this.objectButtons.clear();
+    this.mapKey = key;
+    this.mapData = map;
+    this.environmentKey = null;
+    this.layers.clear();
+    this.objectButtons.clear();
     this.frames.clear();
     this.signs.clear();
     this.tabs.replaceChildren();
@@ -474,7 +498,8 @@ export class SiloMap {
       this.setFloor(follow.pose.floor);
     const g = this.g;
     g.c.drawImage(this.frames.get(this.floor), 0, 0);
-    if(this.layers.has(this.floor))g.c.drawImage(this.layers.get(this.floor),0,0);
+    if (this.layers.has(this.floor))
+      g.c.drawImage(this.layers.get(this.floor), 0, 0);
     if (this.replay && follow) {
       const r = this.routes.get(this.selected) || [];
       for (const p of r.slice(

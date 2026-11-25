@@ -383,6 +383,21 @@ class SocietyTests(unittest.TestCase):
             self.assertGreater(g.data['spares'], branches['approved'].data['spares'])
         self.assertTrue(any(e.get('socialAction') == 'covered' for e in branches['approved'].data['log']))
 
+    def test_sender_can_confirm_only_their_side_of_a_failed_exchange(self):
+        g = Campaign(18)
+        order(g, 'extend')
+        advance(g, 'day')
+        checks = {'周梨': '昨晚你是在中层食堂把留种的豆荚交给阿岚了，还是没见到他把豆荚留着了？', '阿岚': '你和周梨在中层食堂见面拿过豆荚吗？'}
+        for n, q in checks.items():
+            g.act({'type': 'letter', 'to': n, 'text': q})
+        advance(g)
+        replies = {e['from']: e for e in g.data['log'] if e.get('backend') and e['day'] == 2}
+        self.assertIn('没交出去', replies['周梨']['text'])
+        self.assertNotIn('检修台', replies['周梨']['text'])
+        self.assertNotIn('罗川', replies['周梨']['text'])
+        self.assertIn('没赶到', replies['阿岚']['text'])
+        self.assertEqual(replies['周梨']['backend'], '本人记录')
+
     def test_previous_save_migrates_without_replaying_dialogue(self):
         g = Campaign(18)
         until(g, 1, 12)

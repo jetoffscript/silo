@@ -1,3 +1,4 @@
+import {EncounterView,witnessed} from "./encounter.js";
 import { updatePerspective, showSource, closingLetter } from "./perspective.js";
 import { SiloMap, portrait } from "./art.js";
 import { glyph, icon } from "./icons.js";
@@ -19,6 +20,13 @@ function button(text, cls, handler, symbol) {
 for (const n of document.querySelectorAll("[data-icon]"))
   n.append(icon(n.dataset.icon));
 const scene = new SiloMap($("map"), $("residents"), $("floor-tags"), follow);
+const encounters=new EncounterView(document.querySelector(".map-scroll"),document.querySelector(".floor-controls"),returnToPresent);
+let encounterTrigger=null;
+function returnToPresent(){if(!encounters.event)return;const id=encounters.event.id;encounters.close();scene.draw();const trigger=encounterTrigger?.isConnected?encounterTrigger:[...document.querySelectorAll(".encounter-link")].find(b=>b.dataset.event===String(id));encounterTrigger=null;if(trigger)trigger.focus({preventScroll:true});}
+function inspectEncounter(id,trigger){
+  const event=state.events.find(e=>e.id===id);if(!event||!witnessed(event,state.map))return;
+  stop();encounterTrigger=trigger;encounters.open(event,state.map,scene.frames);
+}
 const dialog = $("dialog"),
   body = $("dialog-body"),
   conn = $("connection");
@@ -46,6 +54,7 @@ function toast(text) {
   toastTimer = setTimeout(() => $("toast").classList.remove("visible"), 3200);
 }
 function showDialog(title) {
+  returnToPresent();
   stop();
   $("dialog-title").textContent = title;
   body.replaceChildren();
@@ -132,6 +141,7 @@ function reportError(message) {
 }
 async function act(cmd, opts = {}) {
   if (pending || !state) return false;
+  if(!opts.continuous)returnToPresent();
   if (!opts.continuous) stop();
   pending = true;
   controls();
@@ -181,6 +191,7 @@ async function act(cmd, opts = {}) {
 function apply(data, reset) {
   const old = state;
   state = data;
+  if(encounters.event&&(reset||!data.events.some(e=>e.id===encounters.event.id&&e.duringWalk)))returnToPresent();
   if(!$("entry").hidden && (data.revision>0||data.resumed))dismissEntry();
   updatePerspective(state, (value) => act({type: "perspective", value}));
   if (reset) {
@@ -234,6 +245,20 @@ function drawShortcuts() {
   }
 }
 $("more-people").onclick = () => $("roster").click();
+function openProposal(proposal) {
+  showDialog("居民提案");
+  const source = state.inbox.find((item) => item.id === proposal.source);
+  body.append(el("h3", "", proposal.from + " 致市长"));
+  body.append(el("p", "outcome-copy", source?.text || proposal.text));
+  const actions = el("div", "dialog-actions");
+  for (const choice of proposal.choices || []) {
+    if (!state.orders.some((order) => order.id === choice.id)) continue;
+    actions.append(button(choice.label, "secondary", () => act(
+      {type: "order", id: choice.id}, {close: true, message: "已将答复送出。"}
+    )));
+  }
+  body.append(actions);
+}
 function drawOrders() {
   const root = $("orders");
   root.replaceChildren();
@@ -241,7 +266,15 @@ function drawOrders() {
     state.mode === "campaign"
       ? state.board.filter((e) => e.day === state.day && e.tag === "order")
       : [];
+  const proposalChoices = new Set();
+  for (const proposal of state.proposals || []) {
+    const actionable = (proposal.choices || []).filter((choice) => state.orders.some((order) => order.id === choice.id));
+    if (!actionable.length) continue;
+    for (const choice of actionable) proposalChoices.add(choice.id);
+    root.append(button("办理" + proposal.from + "的提案", "order-choice", () => openProposal(proposal), "mail"));
+  }
   for (const order of state.orders) {
+    if (proposalChoices.has(order.id)) continue;
     const isLoan = ["one", "extend"].includes(order.id);
     const revising = signed.some((e) =>
       isLoan === Boolean(e.loanMode || e.text.includes("借至第")),
@@ -356,6 +389,7 @@ function stop() {
   }
 }
 function start(mode) {
+  returnToPresent();
   if (run) {
     stop();
     if (mode === "play") return;
@@ -375,6 +409,7 @@ function start(mode) {
     if (run !== token) return;
     const prev = stamp(state);
     const previousBulletins = new Set(state.board.map((item) => item.id));
+    const previousChoices = new Set((state.proposals || []).flatMap((p) => p.choices?.length ? [p.source] : []));
     if (!(await act({ type: "advance", target: "step" }, { continuous: true })))
       return;
     if (run !== token) return;
@@ -388,6 +423,13 @@ function start(mode) {
       toast(urgent.tag === "resolution"
         ? "换班板刚贴出接管决议。已暂停，交钥匙前仍可处理。"
         : "居民送来了跨层联名。已暂停，可以先读原文或继续。");
+      return;
+    }
+    const incoming = state.proposals?.find((p) => p.choices?.length && !previousChoices.has(p.source));
+    if (incoming && !ended()) {
+      stop();
+      chooseTab("inbox");
+      toast(incoming.from + "有一份提案等你答复。也可以继续推进。");
       return;
     }
     if (
@@ -435,6 +477,7 @@ document.addEventListener("keydown", (e) => {
 scene.onManualFloor = unfollow;
 scene.onReplay = stop;
 function follow(name) {
+  returnToPresent();
   if (!state.people.some((p) => p.name === name)) return;
   selected = name;
   scene.select(name);
@@ -595,6 +638,14 @@ function drawRecords() {
     content.append(party);
     content.append(el("p", "log-text", e.text));
     showSource(content, e, state.events);
+    const proposal = state.proposals?.find((item) => item.source === e.id);
+    if (proposal?.choices?.some((choice) => state.orders.some((order) => order.id === choice.id))) {
+      content.append(button("答复这份提案", "small-quiet", () => openProposal(proposal)));
+    }
+    if(witnessed(e,state.map)){
+      const b=button("回看这次路遇","encounter-link small-quiet",()=>inspectEncounter(e.id,b),"eye");
+      b.dataset.event=String(e.id);b.setAttribute("aria-label","回看第"+e.day+"天 "+e.time+" "+e.from+"与"+e.to+"的路遇");content.append(b)
+    }
     row.append(
       el("time", "log-time", `D${String(e.day).padStart(2, "0")} ${e.time}`),
       kind,

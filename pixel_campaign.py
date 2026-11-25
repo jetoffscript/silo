@@ -838,7 +838,10 @@ class Campaign:
                 p['energy'] = min(98, p['energy'] + (1 if self.data['water'] == 0 else 4))
         elif present:
             n = present[0]
-            self._letter(n, b if n == a else a, f'今天桌边留了空位。{item}我记着，下次再碰头。', 'missed')
+            other = b if n==a else a
+            outcome = f'我把{item}留着，没交出去。' if n==a else f'我没领到{item}。'
+            self._action(n,f'我在中层食堂等{other}，到散席没见到人。'+outcome,'waited_exchange')
+            self._letter(n,other,f'今天桌边留了空位。{item}我记着，下次再碰头。','missed')
         keep_evening_plans(self, set(present))
 
     def _step(self):

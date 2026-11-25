@@ -580,9 +580,7 @@ export function buildFloor(data, width, height) {
   }
   const commons = sharedSpace(g, data);
   signs.push(...commons);
-  for (const s of data.sites.filter((s) => s.name.endsWith("换班板"))) {
-    board(g, s.x * TILE, (s.y - 2) * TILE + 2);
-  }
+
   const shade = g.c.createRadialGradient(
     canvas.width * 0.5,
     canvas.height * 0.48,
@@ -1005,54 +1003,151 @@ function sharedSpace(g, data) {
   ];
 }
 // A gauge and a wetted reservoir wall share the observable six-step reading.
-export function paintReservoir(g,level) {
-  const x=13*TILE+3,y=25;
-  block(g,x,y,52,66,'#899e8b','#44594b');
-  const innerX=x+4,innerY=y+4,w=35,h=54;
-  g.r(innerX,innerY,w,h,'#333c35');
-  g.r(innerX+1,innerY+1,w-2,h-2,'#7e7764');
-  for(let j=0;j<6;j++){
-    const yy=innerY+2+j*9;
-    g.r(innerX+2,yy,w-4,1,'#a59d83');g.r(innerX+2,yy+1,w-4,1,'#6c6b59');
-    for(let i=0;i<3;i++)g.r(innerX+4+(i*9+j*3)%26,yy+4,2,1,'#a09678');
+export function paintReservoir(g, level) {
+  const x = 13 * TILE + 3,
+    y = 25;
+  block(g, x, y, 52, 66, "#899e8b", "#44594b");
+  const innerX = x + 4,
+    innerY = y + 4,
+    w = 35,
+    h = 54;
+  g.r(innerX, innerY, w, h, "#333c35");
+  g.r(innerX + 1, innerY + 1, w - 2, h - 2, "#7e7764");
+  for (let j = 0; j < 6; j++) {
+    const yy = innerY + 2 + j * 9;
+    g.r(innerX + 2, yy, w - 4, 1, "#a59d83");
+    g.r(innerX + 2, yy + 1, w - 4, 1, "#6c6b59");
+    for (let i = 0; i < 3; i++)
+      g.r(innerX + 4 + ((i * 9 + j * 3) % 26), yy + 4, 2, 1, "#a09678");
   }
-  const fill=level*9,waterY=innerY+h-fill;
-  if(fill){
-    g.r(innerX+1,waterY,w-2,fill,'#35686a');g.r(innerX+3,waterY+1,w-6,Math.max(1,fill-2),'#48847e');g.r(innerX+1,waterY,w-2,2,'#b6ddd1');
-    for(let j=4;j<fill-1;j+=6){const xx=innerX+3+(j*5)%17;g.r(xx,waterY+j,8,1,'#83b3a4');g.r(xx+9,waterY+j-1,3,1,'#9dbdac')}
-  } else {g.line(innerX+7,innerY+44,innerX+15,innerY+47,'#554e41');g.line(innerX+15,innerY+47,innerX+11,innerY+50,'#554e41')}
-  const meterX=x+41;g.r(meterX-1,innerY,8,h,'#253b36');
-  for(let j=0;j<6;j++){const yy=innerY+2+(5-j)*9;g.r(meterX,yy,5,6,j<level?'#e4db9e':'#6d7468');if(j>=level)g.r(meterX+1,yy+1,3,4,'#27372f');g.r(meterX-3,yy+2,2,1,'#ded2a6')}
-  pipe(g,x+3,y+60,47,4,true,'#8da18b');wheel(g,x+42,y+58,4);
+  const fill = level * 9,
+    waterY = innerY + h - fill;
+  if (fill) {
+    g.r(innerX + 1, waterY, w - 2, fill, "#35686a");
+    g.r(innerX + 3, waterY + 1, w - 6, Math.max(1, fill - 2), "#48847e");
+    g.r(innerX + 1, waterY, w - 2, 2, "#b6ddd1");
+    for (let j = 4; j < fill - 1; j += 6) {
+      const xx = innerX + 3 + ((j * 5) % 17);
+      g.r(xx, waterY + j, 8, 1, "#83b3a4");
+      g.r(xx + 9, waterY + j - 1, 3, 1, "#9dbdac");
+    }
+  } else {
+    g.line(innerX + 7, innerY + 44, innerX + 15, innerY + 47, "#554e41");
+    g.line(innerX + 15, innerY + 47, innerX + 11, innerY + 50, "#554e41");
+  }
+  const meterX = x + 41;
+  g.r(meterX - 1, innerY, 8, h, "#253b36");
+  for (let j = 0; j < 6; j++) {
+    const yy = innerY + 2 + (5 - j) * 9;
+    g.r(meterX, yy, 5, 6, j < level ? "#e4db9e" : "#6d7468");
+    if (j >= level) g.r(meterX + 1, yy + 1, 3, 4, "#27372f");
+    g.r(meterX - 3, yy + 2, 2, 1, "#ded2a6");
+  }
+  pipe(g, x + 3, y + 60, 47, 4, true, "#8da18b");
+  wheel(g, x + 42, y + 58, 4);
 }
-function bulletin(g,stage,x,y) {
-  g.r(x+5,y+12,4,25,"#454d3f");g.r(x+34,y+12,4,25,"#454d3f");g.r(x+5,y+12,1,24,"#a69a7a");g.r(x+34,y+12,1,24,"#a69a7a");
+function bulletin(g, stage, x, y) {
+  g.r(x + 5, y + 12, 4, 25, "#454d3f");
+  g.r(x + 34, y + 12, 4, 25, "#454d3f");
+  g.r(x + 5, y + 12, 1, 24, "#a69a7a");
+  g.r(x + 34, y + 12, 1, 24, "#a69a7a");
   // Pinned memo, long petition, sealed resolution and handed-over keys have
   // distinct silhouettes and line patterns even on a monochrome display.
-  const w=43,h=stage==='routine'?17:25;
-  block(g,x,y,w,h,'#8c7858','#554d3c','#28372d','#c2b394');
-  g.r(x+3,y+3,w-6,h-7,'#706347');
-  if(stage==='routine'){paper(g,x+6,y+4);paper(g,x+18,y+5);g.r(x+31,y+5,5,3,'#a59870')}
-  else if(stage==='petition'){
-    g.r(x+9,y+2,25,25,'#aea081');g.r(x+8,y+1,25,24,'#dfd0a9');g.r(x+17,y+1,5,2,'#4c5948');
-    g.r(x+12,y+6,16,2,'#686952');g.r(x+12,y+10,13,1,'#918c71');
-    for(let j=0;j<3;j++)for(let i=0;i<2;i++){const px=x+12+i*9,py=y+13+j*3;g.line(px,py+1,px+2,py-1,'#77624b');g.r(px+2,py,3+i,1,'#77624b')}
+  const w = 43,
+    h = stage === "routine" ? 17 : 25;
+  block(g, x, y, w, h, "#8c7858", "#554d3c", "#28372d", "#c2b394");
+  g.r(x + 3, y + 3, w - 6, h - 7, "#706347");
+  if (stage === "routine") {
+    paper(g, x + 6, y + 4);
+    paper(g, x + 18, y + 5);
+    g.r(x + 31, y + 5, 5, 3, "#a59870");
+  } else if (stage === "petition") {
+    g.r(x + 9, y + 2, 25, 25, "#aea081");
+    g.r(x + 8, y + 1, 25, 24, "#dfd0a9");
+    g.r(x + 17, y + 1, 5, 2, "#4c5948");
+    g.r(x + 12, y + 6, 16, 2, "#686952");
+    g.r(x + 12, y + 10, 13, 1, "#918c71");
+    for (let j = 0; j < 3; j++)
+      for (let i = 0; i < 2; i++) {
+        const px = x + 12 + i * 9,
+          py = y + 13 + j * 3;
+        g.line(px, py + 1, px + 2, py - 1, "#77624b");
+        g.r(px + 2, py, 3 + i, 1, "#77624b");
+      }
   } else {
-    for(let i=0;i<2;i++){const px=x+4+i*19;g.r(px+1,y+3,16,21,'#9e8b69');g.r(px,y+2,16,20,'#dbcfac');g.r(px+6,y+2,4,2,'#50604e');for(let j=0;j<3;j++)g.r(px+3,y+6+j*3,10-j,1,'#77785f')}
-    g.r(x+29,y+14,7,6,'#9a5948');g.r(x+30,y+15,5,4,'#d7b595');g.r(x+32,y+15,1,4,'#995b49');
-    if(stage==='takeover'){for(let i=0;i<2;i++){const kx=x+9+i*16;g.r(kx-4,y-4,8,8,'#34463c');g.r(kx-3,y-3,6,6,'#e3c071');g.r(kx-1,y-1,2,2,'#4b5446');g.r(kx-1,y+3,3,11,'#e5c87f');g.r(kx+1,y+10,4,2,'#daba6f')}}
+    for (let i = 0; i < 2; i++) {
+      const px = x + 4 + i * 19;
+      g.r(px + 1, y + 3, 16, 21, "#9e8b69");
+      g.r(px, y + 2, 16, 20, "#dbcfac");
+      g.r(px + 6, y + 2, 4, 2, "#50604e");
+      for (let j = 0; j < 3; j++)
+        g.r(px + 3, y + 6 + j * 3, 10 - j, 1, "#77785f");
+    }
+    g.r(x + 29, y + 14, 7, 6, "#9a5948");
+    g.r(x + 30, y + 15, 5, 4, "#d7b595");
+    g.r(x + 32, y + 15, 1, 4, "#995b49");
+    if (stage === "takeover") {
+      for (let i = 0; i < 2; i++) {
+        const kx = x + 9 + i * 16;
+        g.r(kx - 4, y - 4, 8, 8, "#34463c");
+        g.r(kx - 3, y - 3, 6, 6, "#e3c071");
+        g.r(kx - 1, y - 1, 2, 2, "#4b5446");
+        g.r(kx - 1, y + 3, 3, 11, "#e5c87f");
+        g.r(kx + 1, y + 10, 4, 2, "#daba6f");
+      }
+    }
   }
 }
-export function environmentLayer(data,width,height,env){
-  const canvas=document.createElement('canvas');canvas.width=width*TILE;canvas.height=height*TILE;const g=painter(canvas),objects=[];
-  if(!env)return {canvas,objects};
-  if(data.floor===2&&Number.isInteger(env.water)&&env.water>=0&&env.water<=6){paintReservoir(g,env.water);objects.push({kind:'water',x:13*TILE+3,y:25,w:52,h:66,label:'查看明渠水尺，'+env.water+' / 6 格'})}
-  const site=data.sites.find(s=>s.name.endsWith('换班板'));
-  if(site&&['routine','petition','resolution','takeover'].includes(env.board)){
-    const x=site.x*TILE-1,y=(site.y-2)*TILE+2;
-    bulletin(g,env.board,x,y);
-    const label={routine:'本层换班板',petition:'公开联名申诉',resolution:'公开接管决议',takeover:'接管交班记录'}[env.board];
-    objects.push({kind:'board',x,y:y-3,w:43,h:30,label:'查看'+label});
+export function environmentLayer(data, width, height, env) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width * TILE;
+  canvas.height = height * TILE;
+  const g = painter(canvas),
+    objects = [];
+  if (!env) {
+    const site = data.sites.find((s) => s.name.endsWith("换班板"));
+    if (site) board(g, site.x * TILE - 2, (site.y - 1) * TILE + 4);
+    return { canvas, objects };
   }
-  return {canvas,objects};
+  if (
+    data.floor === 2 &&
+    Number.isInteger(env.water) &&
+    env.water >= 0 &&
+    env.water <= 6
+  ) {
+    paintReservoir(g, env.water);
+    objects.push({
+      kind: "water",
+      x: 13 * TILE + 3,
+      y: 25,
+      w: 52,
+      h: 66,
+      label: "查看明渠水尺，" + env.water + " / 6 格",
+    });
+  }
+  const site = data.sites.find((s) => s.name.endsWith("换班板"));
+  if (
+    site &&
+    ["routine", "petition", "resolution", "takeover"].includes(env.board)
+  ) {
+    const x = site.x * TILE,
+      y = (site.y - 2) * TILE - 3;
+
+    bulletin(g, env.board, x, y);
+    const label = {
+      routine: "本层换班板",
+      petition: "公开联名申诉",
+      resolution: "公开接管决议",
+      takeover: "接管交班记录",
+    }[env.board];
+    objects.push({
+      kind: "board",
+      x,
+      y: y - 3,
+      w: 43,
+      h: 30,
+      label: "查看" + label,
+    });
+  }
+  return { canvas, objects };
 }

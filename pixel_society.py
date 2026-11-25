@@ -27,6 +27,9 @@ DIARY_TAGS = {
     'kept_word',
     'entrusted',
     'missed_copy',
+    'waited_exchange',
+    'missed_visit',
+    'exchange',
 }
 GRIEVANCES = {'overtime': 2, 'broken': 3, 'paid': -3, 'reliable': -1}
 public_topics = {'dry', 'notice', 'worked', 'refusal', 'overtime', 'broken'}
@@ -325,7 +328,10 @@ def annotate_memory(note, event, resident):
 
 def witnessed_answer(name, person, question, day):
     """检索事实、地点与当事人。市长的提问可以指向证据，本身不能担保事情发生。"""
-    if not re.search(r'昨天|昨晚|前天|那天|那次|上次|刚才|是否|亲自|亲眼|实际|亲历|记得|记不记得|见过|见到|去过|真的|真是|发生过|拿到|到过|到场|收到过', question):
+    if not re.search(
+        r'昨天|昨晚|前天|那天|那次|上次|刚才|是否|亲自|亲眼|实际|亲历|记得|记不记得|见过|见到|去过|真的|真是|发生过|拿到|到过|到场|收到过|见面|拿过|收过|交给|没见到|留着了',
+        question,
+    ):
         return None
     due = day - 2 if '前天' in question else day - 1 if re.search(r'昨[天晚早日]', question) else None
     names = [n for n in ROSTER if n != name and n in question]
@@ -334,14 +340,40 @@ def witnessed_answer(name, person, question, day):
         stem = stem.replace(n, ' ')
     stem = re.sub(r'昨天|昨晚|那天|实际|你记得|你|今天|听说|了吗|昨天|市长|亲自|是不是|真是|告诉|给你的|为什么', ' ', stem)
     query = terms(stem)
+    # 问到具体物品时，另外一顿饭、另一张纸的同地事实不可拿来作答。
+    objects = [
+        term
+        for term in (
+            '豆荚',
+            '交接簿',
+            '工单纸',
+            '手灯',
+            '种名',
+            '灯线',
+            '扳手',
+            '豆汤',
+            '干种子',
+            '灯罩',
+            '滤网',
+            '钥匙',
+            '压力表',
+            '副本',
+            '原单',
+        )
+        if term in question
+    ]
     actual = []
     reported = []
     for m in person['memory']:
         if m.get('basis') in ('市长来信', '本人去信') or (due is not None and due != m['day']):
             continue
-        if names and not any(n in m['participants'] or n in m['text'] for n in names):
+        if objects and not any(term in m['text'] for term in objects):
+            continue
+        if names and not all(n in m['participants'] or n in m['text'] for n in names):
             continue
         score = len(query & terms(m['text'] + m.get('place', '')))
+        if objects:
+            score += 3
         if score < (1 if names else 2):
             continue
         (actual if m['basis'] == '亲历' else reported).append((score, m))
