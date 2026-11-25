@@ -210,7 +210,7 @@ function drawOrders() {
   for (const order of state.orders) {
     const isLoan = ["one", "extend"].includes(order.id);
     const revising = signed.some((e) =>
-      isLoan ? Boolean(e.loanMode) : !e.loanMode,
+      isLoan === Boolean(e.loanMode || e.text.includes("借至第")),
     );
     const b = button(
       (revising ? "更正为：" : "") + order.label,
