@@ -1,0 +1,51 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from pixel_server import Session
+from pixel_game import Shift
+
+
+class Responder:
+    def __call__(self, messages):
+        return '收到了。'
+
+    def sample_action(self, messages, seed):
+        import json
+        return json.loads(messages[-1]['content'])['可选行动'][0]
+
+
+class PixelShiftTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.s = Session(Path(self.directory.name)/'save.json')
+        self.s.model = Responder()
+        self.s.world = Shift(2010,self.s.model)
+
+    def test_notice_and_private_deliveries_are_separate_from_formal_orders(self):
+        self.s.action(dict(type='notice',text='今晚轮休。'))
+        rows=self.s.world.snapshot()
+        self.assertTrue(rows['orders'])
+        observers=[n for n,p in self.s.world.game.world.people.items() if any('今晚轮休' in t for t in p.observations)]
+        self.assertEqual(observers,['晚班领班'])
+        self.s.action(dict(type='letter',to='林禾',text='保留这封私信；给陈冬：不外传'))
+        sent=[e for e in self.s.world.events if '保留这封私信' in e['text']]
+        self.assertEqual([e['to'] for e in sent],['林禾'])
+
+    def test_saved_fork_deduplication_and_clock(self):
+        self.s.action(dict(type='save'))
+        command=dict(type='order',id='one',requestId='a',expectedRevision=self.s.rev)
+        state=self.s.action(command)
+        self.assertEqual(self.s.action(command),state)
+        with self.assertRaises(RuntimeError):
+            self.s.action(dict(type='advance',target='step',expectedRevision=0))
+        end=self.s.action(dict(type='advance',target='shift'))
+        self.assertEqual(end['time'],'08:17')
+        self.assertTrue(end['shiftComplete'])
+        self.assertIsNone(end['outcome'])
+        back=self.s.action(dict(type='load'))
+        self.assertEqual(back['time'],'08:13')
+        self.assertEqual(len(back['people']),24)
+        self.s.action(dict(type='order',id='three'))
+        self.assertTrue(self.s.action(dict(type='advance',target='shift'))['shiftComplete'])

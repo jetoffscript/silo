@@ -1,0 +1,180 @@
+"""Local browser game launcher. One serialized world per process."""
+import argparse
+from copy import deepcopy
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import threading
+from urllib.parse import urlsplit
+import webbrowser
+
+from inference import load_responder
+from pixel_game import ROOT, Shift, ROSTER
+from pixel_campaign import Campaign
+
+
+class Residents:
+    """Keep MLX loading and generation on a single worker thread."""
+    def __init__(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.model = None
+
+    def generate(self, messages, seed=None):
+        if self.model is None:
+            self.model = load_responder()
+        return self.model(messages) if seed is None else self.model.sample_action(messages, seed)
+
+    def __call__(self, messages):
+        return self.worker.submit(self.generate, messages).result()
+
+    def sample_action(self, messages, seed):
+        return self.worker.submit(self.generate, messages, seed).result()
+
+    def private_reply(self, name, letter, context):
+        return self([{'role':'system','content':f'你是{name}。只依据自己的经历，用一句话回复市长。'}, {'role':'user','content':json.dumps([context,letter],ensure_ascii=False)}])
+
+
+class Session:
+    def __init__(self, path):
+        self.path = path
+        self.model = Residents()
+        self.world = Shift(2010, self.model)
+        self.rev = 0
+        self.last = None
+        self.lock = threading.Lock()
+
+    def state(self):
+        return dict(self.world.snapshot(), revision=self.rev, canLoad=self.path.is_file())
+
+    def restore(self, data):
+        if data['mode']=='shift':
+            return Shift(data['world']['game']['decision_seed'],self.model,data['world'])
+        result=Campaign.restore(data['world'])
+        result.responder=self.model.private_reply
+        return result
+
+    def dump(self):
+        return dict(mode='shift' if isinstance(self.world, Shift) else 'campaign',world=self.world.dump())
+
+    def action(self, cmd):
+        if not isinstance(cmd,dict):
+            raise ValueError('操作格式无效。')
+        rid=cmd.get('requestId')
+        if rid and self.last == cmd:
+            return self.state()
+        if cmd.get('expectedRevision',self.rev)!=self.rev:
+            raise RuntimeError('另一个窗口已更新，已重新读取当前世界。')
+        kind=cmd.get('type')
+        if kind in ('notice','letter'):
+            text=cmd.get('text')
+            if not isinstance(text,str) or not 1<=len(text.strip())<=2000:
+                raise ValueError('请输入 1 至 2000 字。')
+            if kind=='letter' and cmd.get('to') not in ROSTER:
+                raise ValueError('请选择一位居民。')
+        if kind=='advance' and cmd.get('target') not in ('shift','day','step'):
+            raise ValueError('请选择推进目标。')
+        if kind=='new':
+            seed=cmd.get('seed')
+            if seed is None or seed=='':
+                seed=secrets.randbits(31)
+            if type(seed)!=int or not 0<=seed<2**32:
+                raise ValueError('种子须为 0 至 4294967295 的整数。')
+            if cmd.get('mode')=='campaign':
+                self.world=Campaign(seed,responder=self.model.private_reply)
+            elif cmd.get('mode')=='shift':
+                self.world=Shift(seed,self.model)
+            else:
+                raise ValueError('未知开局。')
+        elif kind=='save':
+            self.path.parent.mkdir(parents=True,exist_ok=True)
+            from tempfile import NamedTemporaryFile
+            with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.path.parent, delete=False) as out:
+                temp=Path(out.name)
+                try:
+                    json.dump(self.dump(),out,ensure_ascii=False)
+                    out.flush()
+                    os.fsync(out.fileno())
+                    os.replace(temp,self.path)
+                finally:
+                    temp.unlink(missing_ok=True)
+        elif kind=='load':
+            if not self.path.is_file():
+                raise ValueError('还没有存档。')
+            self.world=self.restore(json.loads(self.path.read_text(encoding='utf-8')))
+        elif kind in ('order','advance','letter','notice'):
+            before=deepcopy(self.dump())
+            try:
+                self.world.act(cmd)
+            except Exception:
+                self.world=self.restore(before)
+                raise
+        else:
+            raise ValueError('未知操作。')
+        self.rev+=1
+        self.last=cmd
+        return self.state()
+
+
+def serve(port, path, launch):
+    session=Session(path)
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self,*args,**kwargs):
+            super().__init__(*args,directory=str(ROOT/'pixel_web'),**kwargs)
+
+        def reply(self,status,data):
+            body=json.dumps(data,ensure_ascii=False).encode()
+            self.send_response(status)
+            self.send_header('Content-Type','application/json; charset=utf-8')
+            self.send_header('Content-Length',str(len(body)))
+            self.send_header('Cache-Control','no-store')
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if urlsplit(self.path).path=='/api/state':
+                with session.lock:
+                    self.reply(200,session.state())
+            else:
+                super().do_GET()
+
+        def do_POST(self):
+            if self.path!='/api/action':
+                return self.reply(404,{'error':'未知路径'})
+            origin=self.headers.get('Origin')
+            host=self.headers.get('Host','')
+            if host.split(':')[0] not in ('127.0.0.1','localhost') or (origin and origin!='http://'+host):
+                return self.reply(403,{'error':'仅限本机游戏页面'})
+            try:
+                size=int(self.headers.get('Content-Length',0))
+                if not 0<size<=32768:
+                    raise ValueError('请求体长度无效。')
+                cmd=json.loads(self.rfile.read(size))
+                with session.lock:
+                    state=session.action(cmd)
+                    self.reply(200,state)
+            except RuntimeError as e:
+                self.reply(409,{'error':str(e)})
+            except (ValueError,KeyError,TypeError) as e:
+                self.reply(400,{'error':str(e)})
+            except Exception as e:
+                self.log_error('%r',e)
+                self.reply(500,{'error':'操作未完成，请重试或检查终端。'})
+
+    server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    url=f'http://127.0.0.1:{server.server_port}/'
+    print(url,flush=True)
+    if launch:
+        webbrowser.open(url)
+    server.serve_forever()
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--port',type=int,default=0)
+    parser.add_argument('--open',action='store_true')
+    parser.add_argument('--save',type=Path,default=ROOT/'runs/pixel-game/save.json')
+    args=parser.parse_args()
+    serve(args.port,args.save,args.open)

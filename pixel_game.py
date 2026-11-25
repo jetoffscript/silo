@@ -1,0 +1,104 @@
+"""Bridge the playable pixel shift to the existing resident simulation."""
+import io
+import json
+from pathlib import Path
+
+from checkpoint import restore_data, snapshot
+from game import Game
+from world import ROSTER
+from term import ONE, THREE
+
+ROOT = Path(__file__).resolve().parent
+BASE = ROOT / 'examples/排班期限/排班前.save.json'
+
+
+class Shift:
+    def __init__(self, seed, responder, saved=None):
+        self.log = io.StringIO()
+        self.game = Game(responder, self.log)
+        restore_data(self.game, saved['game'] if saved else json.loads(BASE.read_text()))
+        self.game.decision_seed = seed
+        self.events = saved['events'] if saved else []
+        self.readers = saved['readers'] if saved else {}
+        if not saved:
+            for mail in self.game.mayor_mail:
+                self.record('report' if mail['to'] == '市长' else 'letter', mail['from'], mail['to'], mail['text'], mail['time'])
+
+    def record(self, kind, sender, to, text, stamp=None):
+        _, day, _, time = (stamp or self.game.clock()).split()
+        row = dict(id=len(self.events)+1, day=int(day), time=time, kind=kind, to=to, text=text)
+        row['from'] = sender
+        self.events.append(row)
+        return row
+
+    def observe_board(self):
+        for notice in [e for e in self.events if e['kind']=='notice']:
+            read = self.readers.setdefault(str(notice['id']), [])
+            for name, person in self.game.world.people.items():
+                if person.location == '农场门口' and name not in read:
+                    read.append(name)
+                    person.observations.append('在农场门口亲眼读到市长通告：'+notice['text'])
+                    self.record('action', name, '', '在农场门口读了通告：'+notice['text'])
+
+    def collect(self):
+        for line in self.log.getvalue().splitlines():
+            e = json.loads(line)
+            kind = e['event']
+            if kind in ('resident_message','world_report','reply','delivered'):
+                self.record('report' if kind=='world_report' else 'letter', e['sender'], e['recipient'], e['text'], e['time'])
+            elif kind in ('term_attendance','term_signature'):
+                self.record('action', e['resident'], '', e['action'], e['time'])
+        self.log.seek(0)
+        self.log.truncate()
+        self.observe_board()
+
+    def act(self, cmd):
+        g = self.game
+        kind = cmd['type']
+        if g.term.closed:
+            raise ValueError('本班点名已完成，可读档重玩或开启十天任期。')
+        if kind=='notice':
+            self.record('notice','市长','农场门口',cmd['text'])
+        elif kind=='letter':
+            # Direct delivery avoids reinterpreting quoted recipients in a private letter.
+            name, body = cmd['to'], cmd['text']
+            g.deliver_mayor_letter(name, body)
+            p = g.world.people[name]
+            prompt = [g.history[name][0], {'role':'user','content':json.dumps({'所在地':p.location,'自己的近期经历':p.observations[-4:],'自己的通信':g.history[name][-5:],'请回复市长的来信':body},ensure_ascii=False)}]
+            answer = g.respond(prompt).strip()
+            if answer:
+                g.history[name].append({'role':'assistant','content':answer})
+                g.record_mail(name,'市长',answer,'reply')
+                g.emit('reply',sender=name,recipient='市长',text=answer)
+            g.wait()
+        elif kind=='order' and cmd['id'] in ('one','three'):
+            g.turn(ONE if cmd['id']=='one' else THREE)
+        elif kind=='advance':
+            if cmd['target']!='step' and not g.term.command:
+                raise ValueError('请先签发排班，或单步推进继续观察。')
+            count = 1 if cmd['target']=='step' else max(1,g.term.start+4-g.minutes)
+            for _ in range(count):
+                g.wait()
+                self.collect()
+        else:
+            raise ValueError('当前无法办理这个动作。')
+        self.collect()
+
+    def dump(self):
+        return dict(game=snapshot(self.game),events=self.events,readers=self.readers)
+
+    def snapshot(self):
+        g=self.game
+        _,day,_,time=g.clock().split()
+        h,m=map(int,time.split(':'))
+        people=[]
+        for name,p in g.world.people.items():
+            r=ROSTER[name]
+            floor=next((f for word,f in [('中层',2),('农场',2),('下层',1),('机械',1),('上层',3)] if word in p.location),{'IT部':3,'机械部':1,'农场':2}[r['部门']])
+            people.append(dict(name=name,role=r['岗位'],dept=r['部门'],place=p.location,floor=floor,activity='在联班岗位值班' if name in g.term.arrived else '值守'+p.location))
+        next_shift=None
+        if g.term.command:
+            _,d,_,hm=g.clock(g.term.start+4-g.minutes).split()
+            hh,mm=map(int,hm.split(':'))
+            next_shift=dict(day=int(d),minute=hh*60+mm)
+        return dict(mode='shift',seed=g.decision_seed,day=int(day),time=time,minute=h*60+m,people=people,events=self.events,inbox=[e for e in self.events if e['to']=='市长'],board=[e for e in self.events if e['kind']=='notice'],orders=[] if g.term.command else [dict(id='one',label=ONE),dict(id='three',label=THREE)],shiftComplete=g.term.closed,nextShift=next_shift,outcome=None,backend='本机 Qwen · 居民独立推理',briefing=g.reports[-1][1] if g.term.closed else '三层代表签下原约定：联合值班先试行一班，到点各部门可恢复原班。签发四分钟后点名。')
