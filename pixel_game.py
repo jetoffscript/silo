@@ -46,6 +46,8 @@ class Shift:
             kind = e['event']
             if kind in ('resident_message','world_report','reply','delivered'):
                 self.record('report' if kind=='world_report' else 'letter', e['sender'], e['recipient'], e['text'], e['time'])
+            elif kind == 'model_error':
+                raise RuntimeError('居民推理失败，请检查终端中的模型配置后重试：' + str(e.get('detail', '未知错误')))
             elif kind in ('term_attendance','term_signature'):
                 self.record('action', e['resident'], '', e['action'], e['time'])
         self.log.seek(0)
@@ -101,4 +103,4 @@ class Shift:
             _,d,_,hm=g.clock(g.term.start+4-g.minutes).split()
             hh,mm=map(int,hm.split(':'))
             next_shift=dict(day=int(d),minute=hh*60+mm)
-        return dict(mode='shift',seed=g.decision_seed,day=int(day),time=time,minute=h*60+m,people=people,events=self.events,inbox=[e for e in self.events if e['to']=='市长'],board=[e for e in self.events if e['kind']=='notice'],orders=[] if g.term.command else [dict(id='one',label=ONE),dict(id='three',label=THREE)],shiftComplete=g.term.closed,nextShift=next_shift,outcome=None,backend='本机 Qwen · 居民独立推理',briefing=g.reports[-1][1] if g.term.closed else '三层代表签下原约定：联合值班先试行一班，到点各部门可恢复原班。签发四分钟后点名。')
+        return dict(mode='shift',seed=g.decision_seed,day=int(day),time=time,minute=h*60+m,people=people,events=list(self.events),inbox=[e for e in self.events if e['to']=='市长'],board=[e for e in self.events if e['kind']=='notice'],orders=[] if g.term.command else [dict(id='one',label=ONE),dict(id='three',label=THREE)],shiftComplete=g.term.closed,nextShift=next_shift,outcome=None,backend='本机 Qwen · 居民独立推理',briefing=g.reports[-1][1] if g.term.closed else '三层代表签下原约定：联合值班先试行一班，到点各部门可恢复原班。签发四分钟后点名。')

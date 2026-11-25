@@ -15,6 +15,10 @@ from pixel_game import ROOT, Shift, ROSTER
 from pixel_campaign import Campaign
 
 
+class StaleWindow(ValueError):
+    pass
+
+
 class Residents:
     """Keep MLX loading and generation on a single worker thread."""
     def __init__(self):
@@ -66,7 +70,7 @@ class Session:
         if rid and self.last == cmd:
             return self.state()
         if cmd.get('expectedRevision',self.rev)!=self.rev:
-            raise RuntimeError('另一个窗口已更新，已重新读取当前世界。')
+            raise StaleWindow('另一个窗口已更新，请重新读取当前世界。')
         kind=cmd.get('type')
         if kind in ('notice','letter'):
             text=cmd.get('text')
@@ -155,8 +159,11 @@ def serve(port, path, launch):
                 with session.lock:
                     state=session.action(cmd)
                     self.reply(200,state)
-            except RuntimeError as e:
+            except StaleWindow as e:
                 self.reply(409,{'error':str(e)})
+            except RuntimeError as e:
+                self.log_error('%r',e)
+                self.reply(503,{'error':'居民推理暂时不可用；本次操作已撤回，请稍后重试。'})
             except (ValueError,KeyError,TypeError) as e:
                 self.reply(400,{'error':str(e)})
             except Exception as e:

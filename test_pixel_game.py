@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pixel_server import Session
+from pixel_server import Session, StaleWindow
 from pixel_game import Shift
 
 
@@ -38,7 +38,7 @@ class PixelShiftTests(unittest.TestCase):
         command=dict(type='order',id='one',requestId='a',expectedRevision=self.s.rev)
         state=self.s.action(command)
         self.assertEqual(self.s.action(command),state)
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(StaleWindow):
             self.s.action(dict(type='advance',target='step',expectedRevision=0))
         end=self.s.action(dict(type='advance',target='shift'))
         self.assertEqual(end['time'],'08:17')
@@ -49,3 +49,15 @@ class PixelShiftTests(unittest.TestCase):
         self.assertEqual(len(back['people']),24)
         self.s.action(dict(type='order',id='three'))
         self.assertTrue(self.s.action(dict(type='advance',target='shift'))['shiftComplete'])
+
+    def test_failed_model_rolls_back_the_entire_clock_tick(self):
+        class Unavailable(Responder):
+            def sample_action(self, messages, seed):
+                raise RuntimeError('模型服务离线')
+
+        self.s.model = Unavailable()
+        self.s.world = Shift(2010,self.s.model)
+        before = self.s.state()
+        with self.assertRaises(RuntimeError):
+            self.s.action(dict(type='order',id='one'))
+        self.assertEqual(self.s.state(),before)
