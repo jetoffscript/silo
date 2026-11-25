@@ -269,7 +269,11 @@ def pass_relief_letters(game):
         # 有人抄下交班细节，有人只记住大意；收件人可向本人复核。
         vague = '书面' not in p['priority'] and game._roll(broker, '漏记时间') < 44
         timing = '好像是下一个晚班，我没抄日期' if vague else f'第{due}天晚班'
-        reason = f"上回我同你办过的事落了实，这回先来问你。" if helper in known_work else ''
+        reason = ''
+        if helper in known_work:
+            place_seen = known_work[helper].get('place')
+            where = f'在{place_seen}' if place_seen else '碰面时'
+            reason = f'上回{where}，你照约来了。这回先问你。'
         relay = game._letter(broker, helper, f'{requester}在路上托我转问。{reason}{timing}，你能替一班{place}吗？', 'relay')
         relay['because'] = request['ask']
         if helper in known_work:
@@ -341,6 +345,8 @@ def annotate_memory(note, event, resident):
         basis = '当面听到'
     else:
         basis = '公开原文'
+    if kind == 'decision':
+        basis = '当时的选择'
     if note['tag'] in ('accepted', 'sent:volunteer', 'meal', 'invited', 'volunteer', 'trial', 'entrusted'):
         basis = '约定或意向'
     note.update(
@@ -550,8 +556,8 @@ def dealing(person, other, day=None):
     return None
 
 
-def relationship_answer(name, person, text, day):
-    direct = re.search(r'守信|信得过|能不能信|靠不靠谱|靠得住|打交道|托付|原单.*给',text)
+def relationship_answer(name, person, text, day, hour):
+    direct = re.search(r'守信|守约|信得过|能不能信|靠不靠谱|靠得住|打交道|托付',text)
     future = re.search(r'还(?:会|敢)|下次|以后|愿(?:不愿)?意|敢不敢|放心|会不会',text)
     task = re.search(r'托给|交给|托人|委托|借给|借出|托.*保管|交接|替班|代班|顶班|替.*班',text)
     if not direct and not (future and task):
@@ -560,33 +566,43 @@ def relationship_answer(name, person, text, day):
     if len(names) != 1:
         return '你问的是哪位同事？我得照自己同那个人办过的事来说。', None
     other = names[0]
-    experience = dealing(person,other,requested_day(text,day))
+    requested = requested_day(text, day)
+    experience = dealing(person, other, requested)
+    pending = next((
+        m for m in reversed(person['memory'])
+        if m['tag'] in ('meal_accept','volunteer','accepted')
+        and m.get('participants', [])[:1] == [other] and (requested is None or m['day'] == requested)
+    ),None)
+    if pending and (not experience or int(pending['source'][1:]) > int(experience[2]['source'][1:])):
+        due = re.search(r'第(\d+)天', pending['text'])
+        due_day = int(due[1]) if due else pending['day']
+        due_hour = 18 if pending['tag'] == 'volunteer' else 20
+        conclusion = ('我还要等实际交接，才能说这一次有没有照约办成。'
+                      if (day,hour) < (due_day,due_hour) else '约好的时刻已经过了，我手边没有实际交接的记录。')
+        return (f"第{pending['day']}天{pending.get('time','')}，{pending['text']} "
+                f"这是{other}答应的时刻。{conclusion}", pending['source'])
     if not experience:
         return f'我没有和{other}办过这类事的亲历或本人回信，还说不准。', None
     outcome, domain, note = experience
-    citation = f"第{note['day']}天{note.get('time', '')}，{note['text']}"
+    detail = note['text']
+    if note['tag'] == 'exchange':
+        detail = detail.replace('交给了','亲手交给了',1)
+    citation = f"第{note['day']}天{note.get('time', '')}，{detail}"
     wanted = '工具' if re.search(r'借给|借出|扳手|工具',text) else '替班' if re.search(r'替班|代班|顶班|替.*班',text) else '交接'
     if outcome == 'kept':
         if trust_custody(person, other):
             decision = f'下回有{wanted}的事，我愿意再托{other}，到场再交接。'
         else:
             decision = f'下回有{wanted}的事，我愿意先同{other}试一次小件。'
-        if domain == '物件':
-            lead = '这回是我亲手经办的。'
-        else:
-            lead = ''
     elif outcome == 'warned':
-        lead = '对方提前回了信，我没把这一回算作失约。'
-        decision = f'下回要托{other}，我会先问哪班有空。'
+        decision = f'{other}提前回了信。我愿意再约，会先问哪班有空。'
     elif outcome == 'blocked':
-        lead = '这是对方回信说的经过。'
         decision = f'下次我会先同{other}核对班表，再定人。'
     else:
-        lead = '我只知道那回没碰上。'
-        decision = f'要再托{other}办{wanted}，我会先要一个能到的时刻。'
+        decision = f'下回要托{other}办{wanted}，我会先请对方定一个能到的时刻。'
     if wanted == '工具' and domain != '工具':
         decision += '这条经历里没有工具借还的交接。'
-    return f'{citation} {lead}{decision}', note['source']
+    return f'{citation}{decision}', note['source']
 
 
 def personal_answer(name, p, text, day, hour, question_source=None):
@@ -594,7 +610,7 @@ def personal_answer(name, p, text, day, hour, question_source=None):
     mail = received_letter(name, p, text, day, question_source)
     if mail is not None:
         return mail
-    relationship = relationship_answer(name, p, text, day)
+    relationship = relationship_answer(name, p, text, day, hour)
     if relationship is not None:
         return relationship
     shift = shift_answer(p, text, day, hour)
@@ -749,7 +765,10 @@ def proposal_rows(game):
         if not r.get('proposal'):
             continue
         status = r['decision']
-        if r['due'] < game.day or game.hour >= 18:
+        start = r.get('startHour', 18)
+        if r.get('status') == 'working':
+            status = 'working'
+        elif r['due'] < game.day or game.hour >= start:
             status = (
                 'completed'
                 if r['status'] == 'done'
@@ -761,7 +780,7 @@ def proposal_rows(game):
             )
         live = (
             r['due'] == game.day
-            and game.hour < 18
+            and game.hour < start
             and not game.data['outcome']
             and (status == 'pending' or (status == 'deferred' and game.hour >= 16))
         )
@@ -786,7 +805,7 @@ def proposal_rows(game):
                 id=r['proposal'],
                 source=r['proposal'],
                 day=r['due'],
-                deadline='18:00',
+                deadline=f'{start:02d}:00',
                 helper=r['helper'],
                 status=status,
                 text=r['proposal_text'],
@@ -803,15 +822,16 @@ def decide_proposal(game, key):
     n, h = r['requester'], r['helper']
     r['decision'] = decision
     if r.get('kind') == 'filter':
+        start = r.get('startHour', 18)
         answer = {
-            'approved': f'批准{h}18时做一小时清滤，凭现场交单与水表核算。',
+            'approved': f'批准{h}{start}时开工清滤一小时，{start+1}时复测销单。',
             'deferred': '16时再议，先不要离开原岗。',
             'declined': '本班留人收尾，不签清滤单。',
         }[decision]
         e = game._letter('市长', n, answer, 'decision')
         e['because'] = source
         if decision == 'approved':
-            game._letter(n, h, '市长回签了。18时在中层水渠接我的单，我在那里复测。', 'rendezvous')['because'] = e['id']
+            game._letter(n, h, f'市长回签了。{start}时在中层水渠接我的单，{start+1}时一起复测。', 'rendezvous')['because'] = e['id']
         return
     if decision == 'approved':
         answer = f'批准你本班18时交出借调工位，等{h}实际到场后办理一班补休。'
@@ -880,122 +900,3 @@ def revisit_dinner(game):
         retained=old['retained'],
         last_try=game.day,
     )
-
-
-def request_filter_shift(game, witnesses):
-    d = game.data
-    if d['water'] > 2 or (d['damage'] and d['damage']['active']):
-        return
-    for n in witnesses:
-        measurement = next(
-            m for m in reversed(game.people[n]['memory']) if m['tag'] == 'dry' and m['day'] == game.day
-        )
-        game._remember(n, 'filter_witness', f"我在渠边亲自读到{d['water']}格。", measurement['source'])
-    readings = [
-        n
-        for n in witnesses
-        if any(m['tag'] == 'filter_witness' and m['day'] == game.day - 1 for m in game.people[n]['memory'])
-    ]
-    recent = [r for r in d['relief'] if r.get('kind') == 'filter' and game.day - r['due'] <= 2]
-    if recent:
-        last = recent[-1]
-        if d['water'] <= 1 and game.day > last['due'] and last['status'] != 'done':
-            present = next((n for n in readings if n == last['requester']), None)
-            if present:
-                post = game._post(present, f"我先前提交的一人清滤尚未办成，今天复测只有{d['water']}格。请两层带当班签收页来核。", 'water_case')
-            else:
-                return
-            text = f"第{last['due']}天提出的一人清滤未成行。今日渠边复测只剩{d['water']}格，请两层凭签收页议班。"
-            for n in readings:
-                if n != present:
-                    e = game._talk(present, n, text, 'water_warning')
-                    source = e['id']
-                else:
-                    source = post['id']
-                detail = '我拿自己先前签的单对过。' if n == present else f'我与{present}当面核过先前的单。'
-                game._remember(n, 'unresolved_water', f"在渠边复测{d['water']}格。" + detail, source)
-            recipient = '陈冬'
-            warning = game._letter(present, recipient, text, 'unresolved_water')
-            # 签字原测记录只有本来做书面交接的人会附上，其他人只送一次口述的申诉。
-            if '书面' in game.people[present]['priority']:
-                note = next(m for m in reversed(game.people[present]['memory']) if m['tag'] == 'filter_witness')
-                game._letter(
-                    present,
-                    recipient,
-                    f"随信附签名原始读数，{note['text']}记录号{note['source']}；申请回签号{last['reply']}。",
-                    'attached_reading',
-                )['because'] = note['source']
-            warning['because'] = post['id']
-        if game.day - recent[-1]['due'] < 2:
-            return
-    if not readings or d['support'] == 'water':
-        return
-    # 源于本人的通讯与关系。先征询再答应；执行时仍要复核正式排班与体力。
-    for n in sorted(readings, key=lambda x: game._roll(x, '清滤提议')):
-        p = game.people[n]
-        roster = sorted(
-            (
-                k
-                for k in set(p['trust']) | set(p['contacts'])
-                if k in game.people
-                and k not in witnesses
-                and ROSTER[k]['岗位'] not in ('农场替班员',)
-                and ROSTER[k]['部门'] == '农场'
-            ),
-            key=lambda k: (-p['trust'].get(k, 48), game._roll(k, '清滤帮手')),
-        )
-        if not roster:
-            continue
-        h = roster[0]
-        ask = game._letter(n, h, '我的巡水簿连续两天压红线。愿不愿18时放下自己的收尾活，来渠口跟我对单、临时清一道滤网？', 'filter_ask')
-        worker = game.people[h]
-        if worker['debt'] or worker['assignment'] or worker['energy'] < 45 or worker['plan']:
-            game._letter(h, n, '我的班或私人约定已经排满，今晚不能签这一小时。', 'declined')
-            return
-        ack = game._letter(h, n, f'我可以在18时到渠口跟你交单，清一道滤网。要占用我本岗的一小时，等市长签字。', 'filter_signed')
-        ack['because'] = ask['id']
-        text = f'我在渠边连续两次亲自读到红线。{h}回签愿意18时少做一小时本岗收尾，接我手上的单，清一道滤网，预计补一格水；两名正式替班员仍可另用。'
-        proposal = game._letter(n, '市长', text, 'proposal')
-        proposal['because'] = ack['id']
-        d['relief'].append(
-            dict(
-                kind='filter',
-                requester=n,
-                helper=h,
-                due=game.day,
-                status='offered',
-                reply=ack['id'],
-                proposal=proposal['id'],
-                decision='pending',
-                proposal_text=text,
-            )
-        )
-        return
-
-
-def finish_filter_shift(game):
-    for r in game.data['relief']:
-        if not (r.get('kind') == 'filter' and r['due'] == game.day and r['decision'] == 'approved'):
-            continue
-        n, h = r['requester'], r['helper']
-        occupied = any(game.people[x]['shift'] or game.people[x]['assignment'] == 'extend' for x in (n, h))
-        nominated = game.data['resolution'] and ({n, h} & set(game.data['resolution']['roster'].values()))
-        formal = game.data['support'] == 'water' and not game.data['support_used']
-        if formal or occupied or nominated or game.people[h]['energy'] < 40:
-            reason = '同一道滤网刚发给市政清渠班，我保留原岗。' if formal else '清滤没交成单，有人另在值班或体力不足。'
-            game._letter(h, '市长', reason + '本次短班没有另外补水。', 'filter_failed')['because'] = r['proposal']
-            r['status'] = 'failed'
-            continue
-        for who in (n, h):
-            game._move(who, '中层水渠', '到渠边核对巡水单')
-        hand = game._talk(n, h, '把巡水单交给你，按标线疏一道滤网，我在这边看水表。', 'filter_handover')
-        hand['because'] = r['proposal']
-        game.people[h].update(shift='清渠', activity='清通一道滤网，补做本岗收尾的工时已扣')
-        game.people[n]['shift'] = '复测'
-        game.people[h]['energy'] -= 8
-        before = game.data['water']
-        game.data['water'] = min(6, before + 1)
-        proof = game._action(h, f"完成一小时清滤，蓄水从{before}格升到{game.data['water']}格。本岗收尾少做一小时。", 'filter_done')
-        proof.update(because=hand['id'], socialAction='filtered')
-        r.update(status='done', proof=proof['id'])
-        game._letter(n, '市长', proof['text'], 'filter_receipt').update(because=proof['id'], meter=game.data['water'])

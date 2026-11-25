@@ -760,8 +760,8 @@ form button[type="submit"],
   font-size: 13px;
 }
 .person-grid canvas {
-  width: 20px;
-  height: 28px;
+  width: 26px;
+  height: 32px;
   image-rendering: pixelated;
 }
 .outcome-title {
@@ -1591,3 +1591,6 @@ form button[type="submit"],
   bottom: 8%;
   transform: none;
 }
+.decision-slip { margin: .45rem 0; padding: .45rem .65rem; border-left: 2px solid var(--muted); }
+.decision-slip summary { cursor: pointer; width: fit-content; }
+.decision-slip ul { padding-left: 1.3rem; margin: .45rem 0; }

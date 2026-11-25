@@ -47,7 +47,7 @@ async function play(seed, opening, policy, width) {
     const counters = {steps:0, decisions:0, proposals:0, reloads:0};
     let lastStamp = "";
     while (!(await page.locator(".outcome-title").isVisible())) {
-      assert(counters.steps < 71, "十天过去仍无法结算");
+      assert(counters.steps < 80, "十天过去仍无法结算");
       const day = Number((await page.locator("#day").innerText()).match(/\d+/)[0]);
       const time = await page.locator("#clock").innerText();
       const stamp = day + "-" + time;

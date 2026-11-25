@@ -1,3 +1,4 @@
+import { workwear, paintWorkwear } from "./workwear.js";
 export function painter(canvas) {
   const c = canvas.getContext("2d");
   c.imageSmoothingEnabled = false;
@@ -51,34 +52,35 @@ export function random(seed) {
     return seed / 4294967296;
   };
 }
-// Coat, undershirt, hair, complexion, headwear and personal tool remain stable
+// Coat, undershirt, hair, complexion and headwear remain stable
 // when a resident transfers to another department or a saved game is reopened.
 const cast = {
-  雪莉: ["#bc8651", "#424f49", "#553f2e", "#d1a27c", "bun", "key"],
-  季师傅: ["#839980", "#4d554e", "#aaa394", "#bd926e", "cap", "wrench"],
-  阿岚: ["#5e9399", "#ac895a", "#363833", "#dfae85", "band", "wrench"],
-  陈冬: ["#b77a4f", "#626b58", "#483a2f", "#bb8763", "helmet", "lamp"],
-  吴禾: ["#99906f", "#465a51", "#564136", "#c69976", "bob", "book"],
-  卢青: ["#7d9398", "#6d6955", "#37362c", "#ac7858", "visor", "meter"],
-  苏牧: ["#957887", "#4e6559", "#634d3b", "#d7ab7d", "curly", "bag"],
-  柏宁: ["#8e9b62", "#6d624b", "#3e3630", "#c49578", "scarf", "box"],
-  农场值班员: ["#789858", "#a69b65", "#65513b", "#be8f67", "cap", "book"],
-  晚班领班: ["#ab8762", "#6e7457", "#433b31", "#d1a37c", "band", "key"],
-  林禾: ["#819956", "#5e7261", "#372f28", "#bf9069", "straw", "spade"],
-  唐梅: ["#a27583", "#738853", "#5d4534", "#dcad83", "bun", "plant"],
-  罗川: ["#ad9b70", "#546953", "#443c30", "#af7e5e", "visor", "book"],
-  周梨: ["#b69c58", "#73875e", "#5f4533", "#e0b080", "braid", "plant"],
-  何晓: ["#779589", "#6f6652", "#35352e", "#c89670", "bob", "box"],
-  许澄: ["#a9795a", "#6f7c67", "#685243", "#bb8b68", "curly", "bag"],
-  档案值班员: ["#688c90", "#859889", "#534b3d", "#cfa07b", "visor", "book"],
-  顾言: ["#899c95", "#60777b", "#333a35", "#bf906d", "part", "book"],
-  林澈: ["#a3a273", "#567c79", "#594735", "#dab08b", "helmet", "lamp"],
-  秦雨: ["#977a88", "#4d7477", "#39352f", "#b88a66", "braid", "meter"],
-  孟兰: ["#b2a18d", "#657e75", "#51432f", "#d3a17e", "bun", "book"],
-  江柏: ["#83939c", "#7f7258", "#494137", "#ba8966", "cap", "box"],
-  沈安: ["#718c75", "#789596", "#3a3632", "#dfa77a", "band", "wrench"],
-  童宁: ["#9299b0", "#627780", "#68503a", "#cba182", "bob", "bag"],
+  雪莉: ["#bc8651", "#424f49", "#553f2e", "#d1a27c", "bun"],
+  季师傅: ["#839980", "#4d554e", "#aaa394", "#bd926e", "cap"],
+  阿岚: ["#5e9399", "#ac895a", "#363833", "#dfae85", "band"],
+  陈冬: ["#b77a4f", "#626b58", "#483a2f", "#bb8763", "helmet"],
+  吴禾: ["#99906f", "#465a51", "#564136", "#c69976", "bob"],
+  卢青: ["#7d9398", "#6d6955", "#37362c", "#ac7858", "visor"],
+  苏牧: ["#957887", "#4e6559", "#634d3b", "#d7ab7d", "curly"],
+  柏宁: ["#8e9b62", "#6d624b", "#3e3630", "#c49578", "scarf"],
+  农场值班员: ["#789858", "#a69b65", "#65513b", "#be8f67", "wrap"],
+  晚班领班: ["#ab8762", "#6e7457", "#433b31", "#d1a37c", "band"],
+  林禾: ["#819956", "#5e7261", "#372f28", "#bf9069", "straw"],
+  唐梅: ["#a27583", "#738853", "#5d4534", "#dcad83", "bun"],
+  罗川: ["#ad9b70", "#546953", "#443c30", "#af7e5e", "visor"],
+  周梨: ["#b69c58", "#73875e", "#5f4533", "#e0b080", "braid"],
+  何晓: ["#779589", "#6f6652", "#35352e", "#c89670", "bob"],
+  许澄: ["#a9795a", "#6f7c67", "#685243", "#bb8b68", "curly"],
+  档案值班员: ["#688c90", "#859889", "#534b3d", "#cfa07b", "visor"],
+  顾言: ["#899c95", "#60777b", "#333a35", "#bf906d", "part"],
+  林澈: ["#a3a273", "#567c79", "#594735", "#dab08b", "helmet"],
+  秦雨: ["#977a88", "#4d7477", "#39352f", "#b88a66", "braid"],
+  孟兰: ["#b2a18d", "#657e75", "#51432f", "#d3a17e", "bun"],
+  江柏: ["#83939c", "#7f7258", "#494137", "#ba8966", "cap"],
+  沈安: ["#718c75", "#789596", "#3a3632", "#dfa77a", "band"],
+  童宁: ["#9299b0", "#627780", "#68503a", "#cba182", "bob"],
 };
+const castNames = Object.keys(cast);
 export const hash = (s) =>
   Array.from(s).reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 0);
 function tint(color, factor) {
@@ -103,22 +105,31 @@ export function personSprite(
   facing = "east",
   gesture = "",
 ) {
-  const data = cast[name] || Object.values(cast)[hash(name) % 24];
-  const [coat, shirt, hair, skin, hat, tool] = data;
+  const identity = Object.hasOwn(cast, name)
+    ? name
+    : castNames[hash(name) % castNames.length];
+  const [coat, shirt, hair, skin, hat] = cast[identity];
+  const style = workwear[identity];
   const { c } = g;
   c.save();
   c.translate(Math.round(x), Math.round(feet));
   if (facing === "west") c.scale(-1, 1);
-  const h = hash(name),
-    tall = h % 3,
-    body = -13 - tall,
-    head = body - 9,
+  const body = -13 - style.height,
+    head = body - 9 + (gesture === "check" || gesture === "sign" ? 2 : 0),
     ink = "#242b24",
     pants = tint(shirt, 0.7),
     shoe = "#373a2f",
     passing = gesture === "pass",
     arm = pose === 3 || passing ? -2 : 0;
   function r(x, y, w, height, color) {
+    const profile = facing === "east" || facing === "west";
+    if (y >= body && y < -6) {
+      const left = Math.round(x * style.shoulder),
+        right = Math.round((x + w) * style.shoulder);
+      x = left;
+      w = Math.max(1, right - left);
+    } else if (y < body && profile) x += style.lean;
+    else if (y >= -6) x += x < 0 ? -style.stance : style.stance;
     if (passing && y < -7) {
       // Feet stay planted on their real lane. Turn the shoulders, draw the
       // carried tool close and lead with the head when slipping past someone.
@@ -234,57 +245,52 @@ export function personSprite(
     r(-3, body + 2, 2, 2, tint(coat, 1.1));
     r(1, body + 2, 2, 2, tint(coat, 1.1));
   }
+  paintWorkwear(
+    r,
+    style,
+    body,
+    head,
+    {
+      coat,
+      shirt,
+      hair,
+      skin,
+      light: tint(coat, 1.22),
+      shadow: tint(coat, 0.68),
+    },
+    facing === "north",
+  );
   if (gesture === "offer" || gesture === "receive") {
-    const forward = facing === "north" ? -2 : 0;
-    r(4, body + 4 + forward, 4, 3, coat);
-    r(7, body + 5 + forward, 3, 2, skin);
-    c.restore();
-    return;
-  }
-  const ty = body + 8 + arm;
-  if (tool === "wrench") {
-    r(6, ty - 1, 1, 5, "#adb09a");
-    r(5, ty - 3, 1, 3, "#adb09a");
-    r(7, ty - 3, 1, 3, "#adb09a");
-    r(5, ty - 1, 3, 1, "#adb09a");
-  }
-  if (tool === "book") {
-    r(4, ty - 2, 5, 6, "#494c38");
-    r(5, ty - 2, 3, 4, "#d5c79d");
-    r(5, ty, 2, 1, "#8a896c");
-  }
-  if (tool === "bag" || tool === "box") {
-    r(3, ty, 6, 5, "#705e40");
-    r(4, ty, 5, 1, "#b09768");
-    r(5, ty - 2, 3, 2, "#907b51");
-  }
-  if (tool === "spade") {
-    r(7, ty - 8, 1, 15, "#a28d68");
-    r(6, ty + 5, 3, 3, "#737e66");
-    r(7, ty + 8, 1, 1, "#8f9a7f");
-  }
-  if (tool === "plant") {
-    r(6, ty - 3, 1, 5, "#809a57");
-    r(4, ty - 5, 2, 2, "#a6b873");
-    r(7, ty - 6, 2, 3, "#90a666");
-    r(5, ty + 1, 4, 3, "#ad7957");
-  }
-  if (tool === "meter" || tool === "lamp") {
-    r(5, ty - 1, 4, 5, "#414c3e");
-    r(6, ty, 2, 2, tool === "lamp" ? "#e9c67e" : "#acbb94");
-  }
-  if (tool === "key") {
-    r(6, ty, 2, 2, "#cfb880");
-    r(7, ty + 2, 1, 3, "#b39b6d");
+    const lift = facing === "north" ? -2 : 0;
+    const wrist = body + (gesture === "offer" ? 5 : 7) + lift;
+    r(4, wrist - 1, 4, 3, coat);
+    r(7, wrist, 3, 2, skin);
+    if (gesture === "receive") {
+      r(5, wrist + 2, 4, 1, skin);
+      r(8, wrist - 1, 1, 2, skin);
+    }
+  } else if (gesture === "speak") {
+    r(4, body + 2, 3, 3, coat);
+    r(6, body + 1, 2, 3, skin);
+    r(7, body - 1, 2, 3, skin);
+  } else if (gesture === "sign" || gesture === "check") {
+    // The record supplies the paper. A folded work pouch stays closed at rest.
+    r(3, body + 7, 6, 3, "#6d6650");
+    r(3, body + 6, 6, 2, "#d5caa6");
+    r(5, body + 5, 2, 2, skin);
+    if (gesture === "sign") {
+      r(7, body + 3, 1, 4, "#dabf86");
+      r(6, body + 6, 1, 1, ink);
+    }
   }
   c.restore();
 }
 export function portrait(name) {
   const c = document.createElement("canvas");
-  c.width = 20;
-  c.height = 28;
+  c.width = 26;
+  c.height = 32;
   c.className = "portrait";
   c.setAttribute("aria-hidden", "true");
-  personSprite(painter(c), name, 9, 27);
+  personSprite(painter(c), name, 12, 30);
   return c;
 }

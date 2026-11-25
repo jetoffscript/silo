@@ -24,8 +24,19 @@ export function updatePerspective(state, switchTo) {
 }
 
 export function showSource(content, event, events) {
-  if (!event.because) return;
-  const byId = new Map(events.map((item) => [item.id, item]));
+  if (!event.because && !event.selectionSource) return;
+  const byId = events instanceof Map ? events : new Map(events.map((item) => [item.id, item]));
+  const experience = byId.get(event.selectionSource);
+  if (experience) {
+    const detail = document.createElement("details");
+    detail.dataset.evidence = "selection";
+    const title = document.createElement("summary");
+    title.textContent = "为什么先找这个人";
+    const quote = document.createElement("p");
+    quote.textContent = `第${experience.day}天 ${experience.time} · ${experience.from}　${experience.text}`;
+    detail.append(title, quote);
+    content.append(detail);
+  }
   const chain = [];
   const visited = new Set([event.id]);
   let source = byId.get(event.because);
@@ -36,6 +47,7 @@ export function showSource(content, event, events) {
   }
   if (!chain.length) return;
   const details = document.createElement("details");
+  details.dataset.evidence = "origin";
   const summary = document.createElement("summary");
   summary.textContent = chain.length === 1 ? "当时怎么说的" : "这件事是怎么传来的";
   details.append(summary);

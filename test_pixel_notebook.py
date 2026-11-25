@@ -39,6 +39,26 @@ class ResidentNotebooks(unittest.TestCase):
         self.assertEqual(row['time'], visit['time'])
         self.assertGreater(row['time'], '08:00')
 
+    def test_decision_input_stays_with_the_messenger_and_survives_a_restore(self):
+        from pixel_campaign import Campaign
+        from pixel_notebook import resident_notebook
+        import json
+        for raw, route in [('尽快投信', '模型选定'), ('擅自发一份全层通告', '模型选择无效')]:
+            game = Campaign(18)
+            seen = []
+            game.decider = lambda messages, _: seen.append(json.loads(messages[-1]['content'])) or raw
+            game.act(dict(type='letter', to='江柏', text='请在中午前转告孟兰：“钥匙收齐了。”'))
+            game.act(dict(type='advance'))
+            game = Campaign.restore(game.dump())
+            def decisions(name):
+                return [row['decision'] for row in resident_notebook(game, name)['entries'] if 'decision' in row]
+            decision, = decisions('江柏')
+            self.assertEqual(decision['inputs'], seen[0])
+            self.assertEqual(decision['route'], route)
+            self.assertIn(decision['selected'], seen[0]['可选行动'])
+            self.assertFalse(decisions('孟兰'))
+            self.assertNotIn('投信时间', json.dumps(game.snapshot(), ensure_ascii=False))
+
     def test_shift_uses_only_the_selected_residents_correspondence(self):
         s = self.session
         own = s.notebook('雪莉', s.rev)

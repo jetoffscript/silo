@@ -1,7 +1,11 @@
 import { planPassing, passingOffset } from "./passing.js";
 import { markFollowPath } from "./follow-route.js";
 import { lightingPhase, lightLayer } from "./shift-light.js";
-import { visiblePairs, drawReceivedItem } from "./interactions.js";
+import {
+  visiblePairs,
+  drawReceivedItem,
+  documentGesture,
+} from "./interactions.js";
 import { painter, personSprite, hash } from "./sprites.js";
 import { TILE, buildFloor, departments, environmentLayer } from "./rooms.js";
 import { icon } from "./icons.js";
@@ -70,11 +74,13 @@ export class SiloMap {
     this.passes = new Map();
     this.selected = "";
     this.floor = 2;
+    this.floorViews = new Map();
     this.people = [];
     this.frames = new Map();
     this.counts = new Map();
     this.lastEvents = new Map();
     this.duties = new Map();
+    this.workGestures = new Map();
     this.replay = false;
     this.installCaptions();
     this.running = false;
@@ -89,7 +95,7 @@ export class SiloMap {
       const b = e.target.closest("[data-floor]");
       if (!b) return;
       this.onManualFloor?.();
-      this.setFloor(Number(b.dataset.floor));
+      this.setFloor(Number(b.dataset.floor), true);
       this.draw();
     });
     document.getElementById("replay-path").addEventListener("click", () => {
@@ -120,7 +126,7 @@ export class SiloMap {
       const next = Math.min(3, Math.max(1, this.floor + delta));
       if (next === this.floor) return;
       this.onManualFloor?.();
-      this.setFloor(next);
+      this.setFloor(next, true);
       this.draw();
       panel.focus({ preventScroll: true });
     };
@@ -248,8 +254,17 @@ export class SiloMap {
     }
     return Math.max(0, t / this.ms);
   }
-  setFloor(f) {
+  setFloor(f, manual = false) {
     if (!this.frames.has(f)) return;
+    const scroll = this.canvas.parentElement.parentElement;
+    if (manual && this.floor !== f && scroll.scrollWidth > scroll.clientWidth) {
+      this.floorViews.set(this.floor, scroll.scrollLeft / scroll.scrollWidth);
+      const level = this.mapData.floors.find(level => level.floor === f);
+      const landmark = level.fixtures?.find(o => o.kind === ({1:"engine-pit",2:"reservoir",3:"archive-stack"})[f]);
+      const previous = this.floorViews.get(f);
+      scroll.scrollLeft = previous !== undefined ? previous * scroll.scrollWidth :
+        landmark ? (landmark.x + landmark.w / 2) / this.width * scroll.scrollWidth - scroll.clientWidth / 2 : 0;
+    }
     this.floor = f;
     for (const b of this.tabs.children)
       b.setAttribute("aria-pressed", String(+b.dataset.floor === f));
@@ -301,6 +316,7 @@ export class SiloMap {
     this.layers.clear();
     this.objectButtons.clear();
     this.frames.clear();
+    this.floorViews.clear();
     this.signs.clear();
     this.tabs.replaceChildren();
     if (!map?.floors?.length) {
@@ -465,12 +481,15 @@ export class SiloMap {
     if (this.replay) this.syncPauses();
     this.lastEvents.clear();
     this.duties.clear();
-    for (const e of events)
-      if (e.day === day && e.time === time && dutyLabel(e)) {
-        const person = this.people.find((p) => p.name === e.from);
-        if (person && (!e.place || e.place === person.place))
-          this.duties.set(e.from, e);
-      }
+    this.workGestures.clear();
+    for (const e of events) {
+      if (e.day !== day || e.time !== time || e.kind !== "action") continue;
+      const person = this.people.find((p) => p.name === e.from);
+      if (!person || (e.place && e.place !== person.place)) continue;
+      if (dutyLabel(e)) this.duties.set(e.from, e);
+      const gesture = documentGesture(e);
+      if (gesture) this.workGestures.set(e.from, gesture);
+    }
     for (const e of events)
       if (
         e.day === day &&
@@ -631,6 +650,9 @@ export class SiloMap {
         )
           social = null;
         const facing = social?.facing || pose.facing;
+        const gesture =
+          social?.gesture ||
+          (!pose.moving ? this.workGestures.get(p.name) : "");
         personSprite(
           g,
           p.name,
@@ -642,7 +664,7 @@ export class SiloMap {
               ? 3
               : 0,
           facing,
-          passingSide ? "pass" : social?.gesture,
+          passingSide ? "pass" : gesture,
         );
         if (social?.item)
           drawReceivedItem(
@@ -652,7 +674,7 @@ export class SiloMap {
             social.item,
           );
         const b = this.buttons.get(p.name);
-        b.dataset.gesture = social?.gesture || "";
+        b.dataset.gesture = gesture || "";
         b.dataset.passingSide = nearCrossing ? passingSide : "";
         b.style.left = (x / this.canvas.width) * 100 + "%";
         b.style.top = (y / this.canvas.height) * 100 + "%";

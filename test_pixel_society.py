@@ -137,15 +137,18 @@ class SocietyTests(unittest.TestCase):
         res = game.data['resolution']
         self.assertEqual(res['roster']['中层水渠'], '林禾')
         pumps, canal = game.data['handovers'][-2:]
-        self.assertEqual((pumps['owner'], canal['owner'], canal['who']), ('联席班', '市政', '罗川'))
+        self.assertEqual((pumps['owner'], canal['owner'], canal['who']), ('联席班', '市政', '晚班领班'))
         letters = [
             (e['from'], e['to'], e['text'])
             for e in game.data['log']
             if e['day'] == 10 and e['kind'] == 'letter'
         ]
-        self.assertTrue(any(a == '农场值班员' and b == '罗川' and '没抄日期' in t for a, b, t in letters))
-        self.assertTrue(any(a == '罗川' and b == '林禾' and '先请你确认' in t for a, b, t in letters))
-        self.assertTrue(any(a == '林禾' and b == '罗川' and '第10天18时' in t for a, b, t in letters))
+        helper = canal['who']
+        self.assertTrue(any(a == '农场值班员' and b == helper and '没抄日期' in t for a, b, t in letters))
+        self.assertTrue(any(a == helper and b == '林禾' and '先请你确认' in t for a, b, t in letters))
+        self.assertTrue(any(a == '林禾' and b == helper and '第10天18时' in t for a, b, t in letters))
+        proof = next(e for e in game.data['log'] if e['day']==10 and e.get('socialAction')=='covered' and e['from']==helper)
+        self.assertEqual(proof['forResident'],'林禾')
         self.assertEqual(game.people['林禾']['place'], '下层休息室')
         self.assertTrue(any(r['status'] == 'unclear' and r['due'] == 10 for r in game.data['relief']))
 
@@ -565,6 +568,55 @@ class SocietyTests(unittest.TestCase):
         self.assertIn('林禾',relay['text'])
         self.assertIn('替一班',relay['text'])
         self.assertTrue(any(m['source']==source for m in g.people[relay['from']]['memory']))
+
+    def test_a_signed_invitation_alone_does_not_establish_a_reliable_handoff(self):
+        g=Campaign(18)
+        order(g,'extend')
+        advance(g,'day')
+        order(g,'one')
+        advance(g)
+        self.assertEqual(g.data['dinner']['state'],'accepted')
+        g.act(dict(type='letter',to='周梨',text='现在你愿意把东西托给阿岚吗？他今天已经守约了吗？'))
+        advance(g)
+        reply=g.snapshot()['inbox'][-1]
+        self.assertEqual(reply['because'],g.data['dinner']['reason'])
+        self.assertIn('还要等',reply['text'])
+        self.assertNotIn('亲手交',reply['text'])
+
+    def test_overnight_handoff_changes_the_actual_referral_even_when_the_old_contact_has_higher_trust(self):
+        g=Campaign(9)
+        order(g,'extend')
+        advance(g,'day')
+        start=g.dump()
+        for water in (False,True):
+            with self.subTest(water=water):
+                branch=Campaign.restore(start)
+                if water:
+                    order(branch,'water')
+                for day in (3,4,5):
+                    advance(branch,'day')
+                    order(branch,'extend')
+                until(branch,5,14)
+                if water:
+                    proof=branch.data['custody']['proof']
+                    frozen=branch.dump()
+                    # Keep the trust numbers, candidates, worker hours and all events.
+                    # Hide just the custodian's observation for the causal control.
+                    notes=frozen['people']['唐梅']['memory']
+                    notes[:]=[m for m in notes if m['source']!=proof]
+                    control=Campaign.restore(frozen)
+                    advance(control)
+                advance(branch)
+                def referral(world):
+                    return next(e for e in reversed(world.data['log']) if e['from']=='唐梅' and '林禾在路上托我转问' in e['text'])
+                if water:
+                    self.assertEqual(referral(branch)['selectionSource'],proof)
+                    self.assertLess(branch.people['唐梅']['trust']['晚班领班'],branch.people['唐梅']['trust']['农场值班员'])
+                    self.assertEqual(referral(control)['to'],'农场值班员')
+                self.assertEqual(referral(branch)['to'],'晚班领班' if water else '农场值班员')
+                advance(branch)
+                request=next(r for r in branch.data['relief'] if r.get('broker')=='唐梅' and r['due']==5 and r['requester']=='林禾')
+                self.assertEqual(request['status'],'failed' if water else 'done')
 
     def test_accepted_dinner_reserves_the_slot_against_a_second_date(self):
         g = Campaign(1)

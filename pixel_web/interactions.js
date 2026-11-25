@@ -95,3 +95,18 @@ export function drawReceivedItem(g, x, y, name) {
     g.r(x - 1, y - 3, 3, 1, "#d1bc8f");
   }
 }
+
+// Positive, witnessed actions at a named workstation. A promised shift and a
+// letter about signing do not establish that a pen or a document is in hand.
+export function documentGesture(event) {
+  if (event.kind !== "action" || !event.place) return "";
+  const text = event.text || "";
+  if (
+    /^翻开.+值班簿，替.+签收晚班。$|^把刚和.+修亮的手灯挂到工具间公用架，签了两人的名字。$|我把名字签在换班板的申诉页上。$|^在.+留下原岗签到，拒绝这一次借班。$|^借调点名到场，签领.+的工具。$/.test(
+      text,
+    )
+  )
+    return "sign";
+  if (/^查见架签：|看过灯架签条。$/.test(text)) return "check";
+  return "";
+}

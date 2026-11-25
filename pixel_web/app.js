@@ -222,6 +222,7 @@ function apply(data, reset) {
     recordDay = 0;
     limit = 5;
     scene.select("");
+    $("journal").replaceChildren();
   }
   $("people-count").textContent = `${state.people.length} 位居民`;
   $("day").textContent = `第 ${state.day} 天`;
@@ -455,7 +456,6 @@ function start(mode) {
     const previousChoices = new Set((state.proposals || []).flatMap((p) => p.choices?.length ? [p.source] : []));
     if (!(await act({ type: "advance", target: "step" }, { continuous: true })))
       return;
-    if (run !== token) return;
     const t = stamp(state);
     const urgent = state.board.find((item) =>
       !previousBulletins.has(item.id) && ["petition", "resolution"].includes(item.tag)
@@ -475,6 +475,7 @@ function start(mode) {
       toast(incoming.from + "有一份提案等你答复。也可以继续推进。");
       return;
     }
+    if (run !== token) return;
     if (
       ended() ||
       t <= prev ||
@@ -540,6 +541,23 @@ function unfollow() {
   drawFollow();
   drawRecords();
 }
+function decisionSlip(decision) {
+  const slip = el("details", "decision-slip");
+  slip.append(el("summary", "", "当时怎样选的"));
+  const inputs = decision.inputs;
+  slip.append(el("p", "", inputs["当前"] + "。当时精力 " + inputs["精力"] + "，欠休 " + inputs["欠休班数"] + " 班。"));
+  slip.append(el("p", "", "对市长的信任 " + inputs["对市长的信任"] + "，对" + inputs["收件人"] + "的信任 " + inputs["对收件人的信任"] + "。"));
+  const menu = el("ul", "");
+  for (const option of inputs["可选行动"]) {
+    const time = inputs["投信时间"][option];
+    const line = el("li", "", option + (time ? " · " + time : ""));
+    if (option === decision.selected) line.prepend(el("b", "", "已选　"));
+    menu.append(line);
+  }
+  const route = {"离线规则":"离线规则作出选择", "模型选定":"居民模型作出选择", "模型选择无效":"模型给出的行动无法执行，按居民规则选择", "模型未能应答":"模型未能应答，按居民规则选择"};
+  slip.append(menu, el("small", "", route[decision.route] || decision.route));
+  return slip;
+}
 async function openNotebook(name) {
   showDialog(name + "的随身簿");
   const page = el("section", "resident-notebook");
@@ -565,6 +583,7 @@ async function openNotebook(name) {
       for (const row of rows) {
         const article = el("article", "book-entry");
         article.append(el("small", "", `第${row.day}天 ${row.time}　${row.basis}`), el("p", "", row.text));
+        if (row.decision) article.append(decisionSlip(row.decision));
         list.append(article);
       }
       count += rows.length;
@@ -658,6 +677,7 @@ function followed(e) {
 }
 function drawRecords() {
   const tabs = $("tabs");
+  const activeTab = document.activeElement?.dataset.recordTab;
   tabs.replaceChildren();
   const choices = [
     ["live", "现场"],
@@ -667,10 +687,12 @@ function drawRecords() {
   if (selected) choices.unshift(["follow", `跟随${selected}`]);
   for (const [id, label] of choices) {
     const b = button(label, "tab", () => chooseTab(id));
+    b.dataset.recordTab = id;
     b.setAttribute("aria-pressed", String(id === tab));
     if (id === "inbox" && state.inbox.length)
       b.append(el("small", "", state.inbox.length));
     tabs.append(b);
+    if (id === activeTab) b.focus({preventScroll:true});
   }
   let list;
   if (tab === "board") list = state.board;
@@ -685,6 +707,24 @@ function drawRecords() {
         (x.kind === "report" && x.to === "市长"),
     );
   const root = $("journal");
+  const scope = [state.perspective, tab, tab === "follow" ? selected : "", recordDay].join("|");
+  const previous = scope === root.dataset.scope ? [...root.querySelectorAll("details[open]")] : [];
+  const opened = new Map();
+  let focusedSummary, oldTop, readingId;
+  for (const item of previous) {
+    const row = item.closest("[data-record]");
+    if (!row || !item.dataset.evidence) continue;
+    const id = row.dataset.record;
+    if (!opened.has(id)) opened.set(id, new Set());
+    opened.get(id).add(item.dataset.evidence);
+    if (item === document.activeElement?.closest("details")) focusedSummary = [id, item.dataset.evidence];
+    const bounds = row.getBoundingClientRect();
+    if (!readingId && bounds.bottom > 0 && bounds.top < innerHeight) {
+      readingId = id;
+      oldTop = bounds.top;
+    }
+  }
+  root.dataset.scope = scope;
   root.replaceChildren();
   const picker = $("record-day");
   const days = [...new Set(list.map((e) => e.day))].sort((a, b) => b - a);
@@ -716,8 +756,11 @@ function drawRecords() {
     );
     return;
   }
+  const sources = new Map(state.events.map((e) => [e.id, e]));
+  for (const id of opened.keys()) limit = Math.max(limit, newest.findIndex((e) => String(e.id) === id) + 1);
   for (const e of newest.slice(0, limit)) {
     const row = el("article", "log-row");
+    row.dataset.record = String(e.id);
     const [label, symbol] = types[e.kind] || ["记录", "log"];
     const kind = el("span", "log-kind " + e.kind);
     kind.append(glyph(symbol), document.createTextNode(label));
@@ -743,19 +786,23 @@ function drawRecords() {
     party.append(where);
     content.append(party);
     content.append(el("p", "log-text", e.text));
-    showSource(content, e, state.events);
+    if (e.gathering) {
+      content.append(el("p", "proposal-result", `已留桌 · 第${e.gathering.day}天 19:00　${e.gathering.place}`));
+    }
+    showSource(content, e, sources);
     const proposal = state.proposals?.find((item) => item.source === e.id);
     if (proposal?.choices?.some((choice) => state.orders.some((order) => order.id === choice.id))) {
       content.append(button("答复这份提案", "small-quiet", () => openProposal(proposal)));
     }
     if (proposal && !proposal.choices?.length) {
       const status = {
-        approved: "已批准，等18时核对现场交接。",
+        approved: "已批准，等" + proposal.deadline + "核对现场交接。",
+        working: "两人已在渠口交单，正清滤，等一小时后复测。",
         declined: "市长已答复，保留原工位。",
         deferred: "暂缓至16时再议。",
         completed: proposal.helper + (proposal.kind === "filter" ? "已交单清滤，水表已复测。" : "已实际签簿替班。"),
         failed: "已批准，但交班未能落实。",
-        expired: "18:00 已过，市长未签发批准。",
+        expired: proposal.deadline + " 已过，市长未签发批准。",
       }[proposal.status];
       if (status) content.append(el("p", "proposal-result", status));
     }
@@ -769,6 +816,15 @@ function drawRecords() {
       content,
     );
     root.append(row);
+    for (const detail of row.querySelectorAll("details[data-evidence]")) {
+      if (opened.get(row.dataset.record)?.has(detail.dataset.evidence)) detail.open = true;
+      if (focusedSummary?.[0] === row.dataset.record && focusedSummary[1] === detail.dataset.evidence)
+        detail.querySelector("summary").focus({preventScroll:true});
+    }
+  }
+  if (readingId) {
+    const row = [...root.children].find((item) => item.dataset.record === readingId);
+    if (row) window.scrollBy(0, row.getBoundingClientRect().top - oldTop);
   }
   if (newest.length > limit)
     root.append(
@@ -809,13 +865,24 @@ function compose(kind, recipient = "") {
       ),
     );
   }
-  let boardSite;
+  let boardSite, tablePlace, tableDay, tableFold;
   if (!isMail && state.mode === "campaign") {
     boardSite = el("select");
     for (const place of ["三层换班板", "下层换班板", "中层换班板", "上层换班板"]) {
       boardSite.add(new Option(place, place));
     }
     f.append(label("张贴地点", boardSite));
+    if (state.day < 9 || (state.day === 9 && state.minute < 19 * 60)) {
+      tableFold = el("details", "mail-forward");
+      tableFold.append(el("summary", "", "约居民下班碰头"));
+      tablePlace = el("select");
+      for (const place of ["中层食堂", "下层工具间", "上层资料室"]) tablePlace.add(new Option(place, place));
+      tableDay = el("select");
+      if (state.minute < 19 * 60) tableDay.add(new Option("今天 19:00", state.day));
+      if (state.day < 9) tableDay.add(new Option("明天 19:00", state.day + 1));
+      tableFold.append(label("碰头地点", tablePlace), label("开始时间", tableDay));
+      f.append(tableFold);
+    }
   }
   const text = el("textarea");
   text.required = true;
@@ -883,15 +950,20 @@ function compose(kind, recipient = "") {
       text.reportValidity();
       return;
     }
+    const meeting = tableFold?.open ? {gathering:{place:tablePlace.value, day:Number(tableDay.value)}} : {};
     const success = await act(
       isMail
         ? { type: "letter", to: select.value, text: message }
-        : { type: "notice", text: text.value.trim(), postedAt: boardSite?.value },
+        : { type: "notice", text: text.value.trim(), postedAt: boardSite?.value, ...meeting },
       { close: true, message: isMail ? "私信已寄出。" : "市长通告已张贴。" },
     );
     if (success) {
       if (isMail) follow(select.value);
-      else chooseTab("board");
+      else {
+        chooseTab("board");
+        const table = state.board.at(-1)?.gathering;
+        if (table) toast(`已张贴，第${table.day}天19:00在${table.place}留桌。`);
+      }
     }
   });
   text.oninput = () => text.setCustomValidity("");

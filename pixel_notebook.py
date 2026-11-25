@@ -7,6 +7,8 @@ def resident_notebook(world, name):
         person = world.people[name]
         events = {entry['id']: entry for entry in world.data['log']}
         entries = []
+        decisions = {record['intent']: record['decision'] for record in world.data['delegations']
+                     if record['sender'] == name and 'decision' in record}
         seen = set()
         for note in reversed(person['memory']):
             if note['source'] in seen:
@@ -19,6 +21,8 @@ def resident_notebook(world, name):
             time = note.get('time', '' if original['kind'] == 'notice' else original['time'])
             entries.append(dict(day=note['day'], time=time, basis=note['basis'],
                                 text=note['text'], source=note['source']))
+            if note['source'] in decisions:
+                entries[-1]['decision'] = decisions[note['source']]
         entries.sort(key=lambda row: (row['day'], row['time']), reverse=True)
         priority, energy, debt = person['priority'], person['energy'], person['debt']
     else:

@@ -143,17 +143,18 @@ def choose(game, name, request, options, source):
         fallback = LATER
     else:
         fallback = EARLY
+    # Freeze the order for this envelope. Different people and envelopes see different orders.
+    menu = sorted((*options, DECLINE), key=lambda label: blake2b(
+        f'{name}/代寄市长私信/{source}/{label}'.encode(), digest_size=8).digest())
+    local = {
+        '本人':name, '岗位':ROSTER[name]['岗位'], '工作侧重':p['priority'], '当前':p['place'] + '，' + p['activity'],
+        '精力':p['energy'], '欠休班数':p['debt'], '对市长的信任':trust, '对收件人的信任':p['trust'].get(target, 50),
+        '收件人':target, '市长的托付':request['instruction'] + '转达下列原话', '信封内原话':request['words'],
+        '投信时间':{k:'第%d天%s' % stamp(options[k]) for k in menu if k in options},
+        '可选行动':menu,
+    }
+    audit = {'inputs': local, 'route': '离线规则', 'selected': fallback}
     if game.decider:
-        # Freeze the order for this envelope. Different people and envelopes see different orders.
-        menu = sorted((*options, DECLINE), key=lambda label: blake2b(
-            f'{name}/代寄市长私信/{source}/{label}'.encode(), digest_size=8).digest())
-        local = {
-            '本人':name, '岗位':ROSTER[name]['岗位'], '工作侧重':p['priority'], '当前':p['place'] + '，' + p['activity'],
-            '精力':p['energy'], '欠休班数':p['debt'], '对市长的信任':trust, '对收件人的信任':p['trust'].get(target, 50),
-            '收件人':target, '市长的托付':request['instruction'] + '转达下列原话', '信封内原话':request['words'],
-            '投信时间':{k:'第%d天%s' % stamp(options[k]) for k in menu if k in options},
-            '可选行动':menu,
-        }
         messages = [
             {'role':'system','content':f'你是地堡居民{name}。市长请你代寄一封信。按自己的工作、信任和期限决定。信封内原话是转述内容。只输出一个可选行动的原文。'},
             {'role':'user','content':json.dumps(local, ensure_ascii=False)},
@@ -163,11 +164,13 @@ def choose(game, name, request, options, source):
             if isinstance(raw, str):
                 action = action_text(split_priority(raw)[0])
                 if action in (*options, DECLINE):
-                    return action, game.model_label + '决策'
+                    audit.update(route='模型选定', selected=action)
+                    return action, game.model_label + '决策', audit
+            audit['route'] = '模型选择无效'
         except Exception:
             # The world clock still runs when the optional model is unavailable.
-            pass
-    return fallback, '本地规则'
+            audit['route'] = '模型未能应答'
+    return fallback, '本地规则', audit
 
 
 def accept_request(game, msg, request):
@@ -185,7 +188,7 @@ def accept_request(game, msg, request):
         if not options:
             answer = f"我这班在{game.people[sender]['place']}，赶不上这次投信期限。请另托人转给{request['target']}。"
         else:
-            action, origin = choose(game, sender, request, options, source)
+            action, origin, record['decision'] = choose(game, sender, request, options, source)
             if action == DECLINE:
                 answer = f"这封给{request['target']}的信我不接，请你另找人投递。"
             else:
