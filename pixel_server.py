@@ -12,6 +12,7 @@ import webbrowser
 
 from inference import load_responder
 from pixel_game import ROOT, Shift, ROSTER
+from pixel_perspective import mayor_view
 from pixel_campaign import Campaign
 
 
@@ -48,10 +49,14 @@ class Session:
         self.world = Shift(2010, self.model)
         self.rev = 0
         self.last = None
+        self.perspective = "observer"
         self.lock = threading.Lock()
 
     def state(self):
-        return dict(self.world.snapshot(), revision=self.rev, canLoad=self.path.is_file())
+        snapshot = self.world.snapshot()
+        if self.perspective == 'mayor':
+            snapshot = mayor_view(snapshot)
+        return dict(snapshot, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
 
     def restore(self, data):
         if data['mode']=='shift':
@@ -80,7 +85,12 @@ class Session:
                 raise ValueError('请选择一位居民。')
         if kind=='advance' and cmd.get('target') not in ('shift','day','step'):
             raise ValueError('请选择推进目标。')
-        if kind=='new':
+        if kind == 'perspective':
+            value = cmd.get('value')
+            if value not in ('observer', 'mayor'):
+                raise ValueError('请选择旁听或市长视角。')
+            self.perspective = value
+        elif kind=='new':
             seed=cmd.get('seed')
             if seed is None or seed=='':
                 seed=secrets.randbits(31)

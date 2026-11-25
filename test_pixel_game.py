@@ -61,3 +61,18 @@ class PixelShiftTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.s.action(dict(type='order',id='one'))
         self.assertEqual(self.s.state(),before)
+
+    def test_listening_does_not_disclose_resident_mail_or_change_time(self):
+        self.s.action({'type':'order','id':'one'})
+        self.s.action({'type':'advance','target':'shift'})
+        original = self.s.state()
+        mayor = self.s.action({'type':'perspective','value':'mayor'})
+        self.assertEqual(original['time'],mayor['time'])
+        self.assertEqual(original['people'],mayor['people'])
+        self.assertEqual(original['inbox'],mayor['inbox'])
+        self.assertGreater(len(original['events']), len(mayor['events']))
+        for event in mayor['events']:
+            if event['kind']=='letter':
+                self.assertIn('市长',(event['from'],event['to']))
+        restored = self.s.action({'type':'perspective','value':'observer'})
+        self.assertEqual(original['events'],restored['events'])
