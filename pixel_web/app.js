@@ -337,10 +337,22 @@ function start(mode) {
   async function tick() {
     if (run !== token) return;
     const prev = stamp(state);
+    const previousBulletins = new Set(state.board.map((item) => item.id));
     if (!(await act({ type: "advance", target: "step" }, { continuous: true })))
       return;
     if (run !== token) return;
     const t = stamp(state);
+    const urgent = state.board.find((item) =>
+      !previousBulletins.has(item.id) && ["petition", "resolution"].includes(item.tag)
+    );
+    if (urgent && !ended()) {
+      stop();
+      chooseTab("board");
+      toast(urgent.tag === "resolution"
+        ? "换班板刚贴出接管决议。已暂停，交钥匙前仍可处理。"
+        : "居民送来了跨层联名。已暂停，可以先读原文或继续。");
+      return;
+    }
     if (
       ended() ||
       t <= prev ||
