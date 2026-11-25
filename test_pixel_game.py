@@ -90,3 +90,14 @@ class PixelShiftTests(unittest.TestCase):
         fork = reopened.action(dict(type='load'))
         self.assertFalse(fork['board'])
         self.assertEqual(fork['time'],'08:13')
+
+    def test_environment_shows_the_world_that_survives_reload(self):
+        s = Session(self.s.path)
+        self.assertIsNone(s.state()['environment'])
+        state = s.action(dict(type='new',mode='campaign',seed=18))
+        self.assertEqual(state['environment']['water'],4)
+        while not state['outcome']:
+            state = s.action(dict(type='advance',target='day'))
+        self.assertEqual(state['environment']['water'],0)
+        self.assertGreaterEqual(state['environment']['wilted'],1)
+        self.assertEqual(Session(s.path).state()['environment'],state['environment'])

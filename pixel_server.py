@@ -81,6 +81,20 @@ class Session:
 
     def state(self):
         snapshot = self.world.snapshot()
+        if isinstance(self.world, Campaign):
+            data = self.world.data
+            if data['outcome'] and not data['outcome']['won']:
+                board = 'takeover'
+            elif data['resolution']:
+                board = 'resolution'
+            elif data['petition']:
+                board = 'petition'
+            else:
+                board = 'routine'
+            snapshot['environment'] = dict(water=data['water'], wilted=data['wilted'],
+                                           backlog=data['backlog'], board=board)
+        else:
+            snapshot['environment'] = None
         if self.perspective == 'mayor':
             snapshot = mayor_view(snapshot)
         return dict(snapshot, resumed=self.resumed, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
