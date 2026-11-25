@@ -1,0 +1,774 @@
+"""十天任期。只有推进操作走钟；一切能改变岗位归属的动作均由本地规则结算。"""
+from copy import deepcopy
+from hashlib import blake2b
+import re
+
+from memory import recall, shorten
+from term import names
+from world import DEFAULT_PROFILES, ROSTER, load_people
+
+
+HOURS = (8, 9, 12, 14, 16, 18, 20)
+MAYOR = '市长'
+DEPTS = ('机械部', '农场', 'IT部')
+FLOORS = dict(zip(DEPTS, (1, 2, 3)))
+BOARDS = dict(zip(DEPTS, ('下层换班板', '中层换班板', '上层换班板')))
+PUMP, CANAL = '下层泵房', '中层水渠'
+STATIONS = {PUMP: ('陈冬', '季师傅', '阿岚'), CANAL: ('林禾', '唐梅', '许澄')}
+LOAN = tuple(n for n, r in ROSTER.items() if r['联班轮值'] and '代表' not in r['岗位'])
+ORDERS = {
+    'one': '按约借一班，晚班归建',
+    'extend': '续借三班，推迟轮休',
+    'rest': '派替班员兑现补休',
+    'water': '派支援班清理水渠',
+    'teach': '留出师徒实习班',
+}
+# 工单、验收人、当日新来的检修件、晚间灌溉所需格数。
+DAYS = (
+    ('进水口漏油的垫圈', '陈冬', 2, 1),
+    ('苗床分水阀', '林禾', 1, 2),
+    ('泵房压力表', '卢青', 2, 1),
+    ('夜间照明线', '秦雨', 2, 1),
+    ('第二畦的旧滤网', '唐梅', 1, 2),
+    ('备用机的传动带', '季师傅', 2, 1),
+    ('仓房回流管', '江柏', 1, 1),
+    ('新苗的滴灌头', '周梨', 2, 2),
+    ('下层应急灯', '林澈', 2, 1),
+    ('交接用的末端水表', '顾言', 1, 2),
+)
+# 自己约的饭伴和要交换的东西；当天能否碰上取决于两人的工作和精力。
+SUPPERS = (
+    ('周梨', '阿岚', '一把留种的豆荚'),
+    ('吴禾', '孟兰', '一份手抄工单纸'),
+    ('江柏', '柏宁', '一盏修好的手灯'),
+    ('罗川', '童宁', '一册老种名'),
+    ('秦雨', '沈安', '两段备用灯线'),
+    ('卢青', '苏牧', '一把校准扳手'),
+    ('何晓', '唐梅', '一碗新豆汤'),
+    ('许澄', '周梨', '一小包干种子'),
+    ('林澈', '江柏', '一块旧灯罩'),
+)
+COUNCIL = '中层换班板'
+
+
+def clock(hour):
+    return f'{hour:02d}:00'
+
+
+def floor_at(name, place):
+    for level, prefix in enumerate(('下层', '中层', '上层'), 1):
+        if place.startswith(prefix):
+            return level
+    return FLOORS[ROSTER[name]['部门']]
+
+
+class Campaign:
+    """responder(name, inbound_text, context: list[str]) 可选，只生成私信答复的措辞。"""
+
+    def __init__(self, seed=18, responder=None):
+        profiles = load_people(DEFAULT_PROFILES)
+        self.responder = responder
+        self.data = {
+            'version': 1,
+            'seed': seed,
+            'day': 1,
+            'hour': 8,
+            'people': {},
+            'log': [],
+            'water': 4,
+            'backlog': 0,
+            'spares': 0,
+            'wilted': 0,
+            'reply_backend': '',
+            'training': 0,
+            'loan_end': 0,
+            'loan_mode': '',
+            'support': '',
+            'support_used': False,
+            'today_order': '',
+            'site_crew': [],
+            'rested': [],
+            'pledges': [],
+            'pending': [],
+            'notices': [],
+            'petition': None,
+            'resolution': None,
+            'handovers': [],
+            'outcome': None,
+        }
+        for n, p in profiles.items():
+            self.people[n] = {
+                'place': p.location,
+                'activity': '开工前清点工具',
+                'energy': p.energy,
+                'concern': p.concern,
+                'trust': p.trust,
+                'priority': p.priority,
+                'debt': 0,
+                'memory': [],
+                'observed_loan': None,
+                'assignment': '',
+                'shift': '',
+                'heard': [],
+            }
+        self._morning()
+
+    @property
+    def people(self):
+        return self.data['people']
+
+    @property
+    def day(self):
+        return self.data['day']
+
+    @property
+    def hour(self):
+        return self.data['hour']
+
+    def _roll(self, name, purpose):
+        bits = f"{self.data['seed']}/{self.day}/{self.hour}/{name}/{purpose}".encode()
+        return int.from_bytes(blake2b(bits, digest_size=4).digest(), 'big') % 100
+
+    def _event(self, kind, sender, target, text, **extra):
+        log = self.data['log']
+        e = {
+            'id': f'c{len(log) + 1}',
+            'day': self.day,
+            'time': clock(self.hour),
+            'kind': kind,
+            'from': sender,
+            'to': target,
+            'text': text,
+            **extra,
+        }
+        log.append(e)
+        return e
+
+    def _remember(self, name, tag, text, source):
+        self.people[name]['memory'].append({'day': self.day, 'tag': tag, 'text': text, 'source': source})
+
+    def _letter(self, sender, target, text, tag='letter'):
+        e = self._event('letter', sender, target, text)
+        if sender in self.people:
+            self._remember(sender, f'sent:{tag}', f'我写给{target}：{text}', e['id'])
+        if target in self.people:
+            self._remember(target, tag, f'{sender}写来：{text}', e['id'])
+        return e
+
+    def _post(self, sender, text, tag='board'):
+        e = self._event('notice', sender, '三层换班板', text)
+        self.data['notices'].append(e['id'])
+        e['tag'] = tag
+        return e
+
+    def _talk(self, sender, target, text, tag='talk'):
+        place = self.people[sender]['place']
+        if place != self.people[target]['place']:
+            raise RuntimeError('当面交流需要两人同时在场')
+        e = self._event('talk', sender, target, text, place=place)
+        for n in (sender, target):
+            self._remember(n, tag, f'{place}，{sender}对{target}说：{text}', e['id'])
+        return e
+
+    def _move(self, name, place, activity):
+        self.people[name].update(place=place, activity=activity)
+
+    def _action(self, name, text, tag=None):
+        p = self.people[name]
+        e = self._event('action', name, '', text, place=p['place'])
+        if tag:
+            self._remember(name, tag, text, e['id'])
+        return e
+
+    def _recent(self, name, tag, days=2):
+        return [m for m in self.people[name]['memory'] if m['tag'] == tag and self.day - m['day'] < days]
+
+    def _read_board(self, name):
+        p = self.people[name]
+        if p['place'] not in BOARDS.values():
+            return
+        for key in self.data['notices']:
+            if key in p['heard']:
+                continue
+            e = self.data['log'][int(key[1:]) - 1]
+            if self.day - e['day'] > 1:
+                continue
+            p['heard'].append(key)
+            if 'loanEnd' in e:
+                p['observed_loan'] = {'mode': e['loanMode'], 'end': e['loanEnd']}
+            self._remember(name, e['tag'], f"在换班板读到{e['from']}的原文：{e['text']}", key)
+            if e['tag'] == 'notice':
+                self._action(name, f"读到市长署名的通告：“{shorten(e['text'], 80)}”")
+
+    def _morning(self):
+        d = self.data
+        job, inspector, added, demand = DAYS[self.day - 1]
+        used = min(added, d['spares'])
+        d['spares'] -= used
+        d.update(
+            support='',
+            support_used=False,
+            today_order='',
+            site_crew=[],
+            rested=[],
+            backlog=d['backlog'] + added - used,
+        )
+        if used:
+            self._event('report', '检修台', MAYOR, f'昨晚备好的{used}件替换件装上了，今日工单免拆这一批。')
+        for n, p in self.people.items():
+            p['assignment'] = p['shift'] = ''
+            self._move(n, ROSTER[n]['地点'], f"在岗，清点{ROSTER[n]['岗位']}的交班记录")
+            if self.day > 1:
+                p['energy'] = min(94, p['energy'] + (8 if p['debt'] else 15))
+        self._letter(inspector, MAYOR, f"今天要验收{job}。连同旧件共{d['backlog']}件，晚间苗床要用{demand}格水。")
+        if self.day == 1:
+            self._post('三部门代表', '三层约定：检修可以借调一班，晚班归原岗。续借要记轮休；泵房和水渠各留一把市政钥匙。', 'agreement')
+            self._letter('林禾', MAYOR, '我白天在中层水渠。借我去修泵的话，烦请给水渠留人。晚上点名时我想回原岗。')
+        if d['loan_mode'] == 'extend' and d['loan_end'] >= self.day:
+            self._assign_loan()
+        if self.day <= len(SUPPERS):
+            a, b, obj = SUPPERS[self.day - 1]
+            self._letter(a, b, f'晚饭到中层食堂来吧，我替你留着{obj}。', 'meal')
+
+    def _assign_loan(self):
+        end = self.data['loan_end']
+        for n in LOAN:
+            self.people[n]['assignment'] = self.data['loan_mode']
+            self._letter('市政排班室', n, f'本次借至第{end}日晚。白班请到下层检修台；到点办理归建。', 'order')
+
+    def _orders(self):
+        if self.data['outcome'] or self.hour >= 18:
+            return []
+        used = (self.data['today_order'], self.data['support'])
+        available = [k for k in ORDERS if k not in used]
+        if self.data['support_used']:
+            available = [k for k in available if k in ('one', 'extend')]
+        elif self.hour >= 12 and 'teach' in available:
+            available.remove('teach')
+        return [{'id': k, 'label': ORDERS[k]} for k in available]
+
+    def _order(self, key):
+        if key not in [o['id'] for o in self._orders()]:
+            raise ValueError('这张调度单当前不能签发。')
+        d = self.data
+        if key in ('one', 'extend'):
+            d.update(today_order=key, loan_mode=key, loan_end=min(10, self.day + (2 if key == 'extend' else 0)))
+            self._assign_loan()
+            if d['resolution']:
+                for n in d['resolution']['roster'].values():
+                    msg = '三班调度已撤回，今晚按约归建。' if key == 'one' else '市政决定继续续借三班。'
+                    self._letter('市政排班室', n, msg, 'recall' if key == 'one' else 'renew')
+            term = f"借至第{d['loan_end']}日晚班"
+            e = self._post(MAYOR, f'{ORDERS[key]}。{term}；泵房与水渠晚班仍由市政安排。', 'order')
+            e.update(loanMode=key, loanEnd=d['loan_end'])
+        else:
+            d['support'] = key
+            for n in ('苏牧', '许澄'):
+                self._letter('市政排班室', n, f'新的支援单：{ORDERS[key]}。请在本次交班前接岗。', 'support')
+            self._post(MAYOR, f'今日两名替班员的支援单已改为“{ORDERS[key]}”。', 'order')
+
+    def _promise(self, text, source, private=None):
+        # 限定可验收的正面承诺。问句、转述及条件句仍保留为原文。
+        if re.search(r'[？?「“]|如果|不|暂缓|能否|可否|听说', text):
+            return
+        when = re.search(r'今天|今日|明天|明日|第(\d{1,2})天', text)
+        if not when:
+            return
+        if re.search(r'补休|轮休|还休', text):
+            kind = 'rest'
+        elif re.search(r'归建|回原岗|归原岗|恢复原班', text):
+            kind = 'return'
+        else:
+            return
+        due = int(when[1]) if when[1] else self.day + int(when[0] in ('明天', '明日'))
+        if self.day <= due <= 10:
+            subjects = [n for n in self.people if n in text]
+            if not subjects and private and '你' in text:
+                subjects = [private]
+            for n in subjects:
+                self.data['pledges'].append({'to': n, 'source': source, 'due': due, 'text': text, 'kind': kind})
+
+    def _reply(self):
+        # Replies are delivered at the next clock node. They consume only the recipient's perspective.
+        messages, self.data['pending'] = self.data['pending'], []
+        for msg in messages:
+            n, text = msg['to'], msg['text']
+            p = self.people[n]
+            context = [
+                f"我是{ROSTER[n]['部门']}的{ROSTER[n]['岗位']}。{p['priority']}",
+                f"第{self.day}天 {clock(self.hour)}，我在{p['place']}，{p['activity']}。",
+                f"欠我{p['debt']}班轮休，精力{p['energy']}。",
+                *recall([m['text'] for m in p['memory']], text),
+            ]
+            if p['debt']:
+                answer = f"我收到你的信了。账上还欠我{p['debt']}班轮休，能把替我的人写进班表吗？"
+            elif p['assignment']:
+                answer = '我读过给我的借调单了。交班时请看点名簿，我现在还在' + p['place'] + '。'
+            elif re.search(r'水|泵|检修', text) and self._recent(n, 'dry'):
+                answer = '我亲眼看见水位落到红线。请派人来清水渠的滤网。'
+            else:
+                answer = f"你写的“{shorten(text, 32)}”我收到了。我在{p['place']}，正{p['activity']}。"
+            origin = '本地规则'
+            if self.responder:
+                try:
+                    result = self.responder(n, text, context)
+                except Exception:
+                    # 模型是可选的措辞接口，故障时仍按收件人所知回信并继续走钟。
+                    result = None
+                if isinstance(result, str) and result.strip():
+                    answer, origin = result.strip()[:2000], '本机模型'
+            self.data['reply_backend'] = origin
+            self._letter(n, MAYOR, answer)['backend'] = origin
+
+    def _loan_attends(self, name):
+        p = self.people[name]
+        if not p['assignment']:
+            return False
+        if p['assignment'] == 'one' and p['debt'] < 2:
+            return True
+        # 同一张单可能有人签收后拒绝，再次开工取决于本人的负担和倾向。
+        willingness = p['energy'] + p['trust'].get(MAYOR, 50) // 3 - p['debt'] * 15
+        return willingness >= 24 + self._roll(name, '借调点名') // 4
+
+    def _work(self):
+        job, _, _, _ = DAYS[self.day - 1]
+        crew = []
+        for n in LOAN:
+            p = self.people[n]
+            if self._loan_attends(n):
+                crew.append(n)
+                self._move(n, '下层检修台', f'在台前拆检{job}')
+                self._action(n, f'借调点名到场，签领{job}的工具。', 'worked')
+            elif p['assignment']:
+                self._action(n, f"在{p['place']}留下原岗签到，拒绝这一次借班。", 'refusal')
+                self._letter(n, MAYOR, '这次检修我留在原岗。点名簿可以核对；再借请先给我排休。')
+        self.data['site_crew'] = crew
+        repaired = min(self.data['backlog'], 1 + len(crew) // 2)
+        self.data['backlog'] -= repaired
+        self._event(
+            'report', '检修台', MAYOR, f"{job}点名：借班到场{names(crew)}；含常班共验收{repaired}件，待修{self.data['backlog']}件。"
+        )
+        for n in crew:
+            self.people[n]['energy'] = max(0, self.people[n]['energy'] - 9)
+
+    def _lunch(self):
+        groups = {}
+        mentor, pupil = '季师傅', '阿岚'
+        d = self.data
+        teaching = d['support'] == 'teach' or (
+            not any(n in d['site_crew'] for n in (mentor, pupil))
+            and min(self.people[n]['energy'] for n in (mentor, pupil)) >= 40
+        )
+        for n, p in self.people.items():
+            if n in (mentor, pupil) and teaching:
+                self._move(n, '下层工具间', '一起校准备用压力表')
+            elif n not in d['site_crew'] and self._roll(n, '午饭') < 66:
+                room = BOARDS[ROSTER[n]['部门']]
+                self._move(n, room, '吃午饭，翻看换班板')
+                self._read_board(n)
+                groups.setdefault(room, []).append(n)
+            elif n not in d['site_crew']:
+                self._move(n, ROSTER[n]['地点'], '留守岗位，吃自带的饭')
+        if teaching:
+            d['training'] += 1
+            if d['support'] == 'teach':
+                d['support_used'] = True
+            self._talk(mentor, pupil, '针回到零再松手。这个表你自己校一次，晚班就能带出去用。', 'training')
+            self.people[pupil]['trust'][mentor] = min(100, self.people[pupil]['trust'].get(mentor, 50) + 4)
+        for group in groups.values():
+            if len(group) < 2:
+                continue
+            group.sort(key=lambda n: self._roll(n, '饭友'))
+            a, b = group[:2]
+            known = [m for m in self.people[a]['memory'] if m['tag'] in ('notice', 'dry', 'worked', 'hearsay')]
+            if known and self._roll(a, '开口') < self.people[a]['trust'].get(b, 50) + 20:
+                self._talk(a, b, '我这边记着一件事：' + shorten(known[-1]['text'], 96), 'hearsay')
+            else:
+                self._talk(a, b, f"我午饭前在{ROSTER[a]['地点']}，晚上换班时还回那里。")
+            self.people[b]['trust'][a] = min(100, self.people[b]['trust'].get(a, 48) + 2)
+
+    def _water_round(self):
+        d = self.data
+        job, _, _, draw = DAYS[self.day - 1]
+        borrowed = '林禾' in d['site_crew']
+        # 自主认得压力表的学徒可以自己处置积压中的一件。
+        if d['training'] >= 2 and '阿岚' not in d['site_crew'] and d['backlog']:
+            self._move('阿岚', PUMP, '独立校表，替常班消了一张工单')
+            self._action('阿岚', f'用季师傅教的刻线校准表针，销掉一件{job}工单。', 'repair')
+            d['backlog'] -= 1
+        supply = 0 if borrowed else 1
+        if d['support'] == 'water':
+            self._move('许澄', CANAL, '开旁通，把水送进苗床')
+            self._move('苏牧', CANAL, '拆开滤网清淤')
+            self._talk('苏牧', '许澄', '滤网拔出来了。你开旁通，我在这里盯压力。', 'clean')
+            supply += 3
+            d['support_used'] = True
+        leak = int(d['backlog'] >= 4)
+        d['water'] = max(0, min(6, d['water'] + supply - draw - leak))
+        witnesses = ['唐梅', '晚班领班']
+        if not borrowed:
+            witnesses.append('林禾')
+        for n in witnesses:
+            self._move(n, CANAL, '核水表，逐畦查苗床')
+        tag = 'dry' if d['water'] <= 2 else 'water'
+        reading = f"水表还剩{d['water']}格。今天灌溉用了{draw}格，补进{supply}格" + ('，积压未修的管线又漏掉一格。' if leak else '。')
+        self._talk(witnesses[0], witnesses[1], reading, tag)
+        for n in witnesses[2:]:
+            self._action(n, reading, tag)
+        self._letter('唐梅', MAYOR, reading + ('苗床到红线，请派支援班清滤网。' if tag == 'dry' else '苗床已浇。'), tag)
+        self._letter('晚班领班', '陈冬', reading, tag)
+        if tag == 'dry' and '林禾' not in witnesses:
+            self._letter('晚班领班', '林禾', reading, tag)
+
+    def _case_for_meeting(self, name):
+        p = self.people[name]
+        if p['debt'] >= 2:
+            return f"我自己的轮休簿上欠了{p['debt']}班。"
+        if self._recent(name, 'dry'):
+            return '我收到的水位记录已到红线。'
+        if self._recent(name, 'broken'):
+            return '给我的承诺和我自己的交班记录对不上。'
+        return ''
+
+    def _meeting(self):
+        d = self.data
+        petition = d['petition']
+        signatures = []
+        for n, p in self.people.items():
+            case = self._case_for_meeting(n)
+            if case:
+                self._move(n, COUNCIL, '下班前到换班板核对欠休和水位')
+            elif self._roll(n, '取晚班表') < 25:
+                self._move(n, BOARDS[ROSTER[n]['部门']], '来取晚班表')
+            self._read_board(n)
+            if case and p['place'] == COUNCIL:
+                # 只按此人亲自收过或在换班板读到的调度单判断是否仍在续借。
+                loan = p['observed_loan']
+                if loan and loan['mode'] == 'extend' and self.day <= loan['end']:
+                    signatures.append(n)
+                    self._action(n, case + '我把名字签在换班板的申诉页上。', 'signed')
+        depts = {ROSTER[n]['部门'] for n in signatures}
+        if len(signatures) < 3 or len(depts) < 2:
+            if petition and not d['resolution'] and self.day > petition['day']:
+                self._post('换班板联络员', '今天未凑齐跨层续签，昨天的联名止于申诉，钥匙留在市政值班台。', 'withdraw')
+                d['petition'] = None
+            return
+        if not petition:
+            d['petition'] = {'day': self.day, 'signers': signatures}
+            self._post(names(signatures), '联名限期申诉：明晚交班前请停止续借或派人还休。若仍按三班续借，明天下午我们再开会，另排泵房和水渠。', 'petition')
+            self._letter(signatures[0], MAYOR, '换班板有跨层联名。现在仍按市政班表走。请在明日会议前改回一班、安排补休或保住水渠。')
+            return
+        if self.day <= petition['day'] or d['resolution']:
+            return
+        touched = set(signatures) & set(petition['signers'])
+        if len({ROSTER[n]['部门'] for n in touched}) < 2:
+            return
+        roster = {}
+        for station, pool in STATIONS.items():
+            offers = []
+            for n in pool:
+                if n not in signatures:
+                    continue
+                p = self.people[n]
+                if p['energy'] < 30 and p['debt']:
+                    self._action(n, f'在{station}一栏只签申诉；今晚需要歇脚，不报名接钥匙。')
+                    continue
+                self._action(n, f"在{station}的报名栏写下自己的欠休数{p['debt']}，愿意来接钥匙。", 'offered')
+                offers.append((p['debt'], n))
+            if offers:
+                # 公示的欠休多者优先，同数沿用原岗名单顺序。
+                roster[station] = max(offers, key=lambda offer: offer[0])[1]
+        if len(roster) != len(STATIONS):
+            return
+        text = (
+            '公开决议：我们成立联席班，脱离市政调度，今晚接管泵房和水渠。'
+            + '、'.join(f'{station}交{n}' for station, n in roster.items())
+            + '。钥匙在18时交接。'
+        )
+        e = self._post(names(signatures), text, 'resolution')
+        d['resolution'] = {'day': self.day, 'id': e['id'], 'signers': signatures, 'roster': roster}
+        for station, n in roster.items():
+            self._letter(signatures[0], n, f'联席班请你18时到{station}接钥匙。若自己的补休已兑现，可以拒接。', 'nomination')
+
+    def _compensate(self):
+        d = self.data
+        if d['support'] != 'rest':
+            return
+        # 两名实际替岗者，每人最多替一人。额外名额也能兑现给本人的当天承诺。
+        due = {v['to'] for v in d['pledges'] if v['due'] == self.day and v['kind'] == 'rest'}
+        owed = [n for n, p in self.people.items() if (p['debt'] or n in due) and n not in ('苏牧', '许澄')]
+        owed.sort(key=lambda n: (n in due, self.people[n]['debt'], -self.people[n]['energy']), reverse=True)
+        helpers = ['苏牧', '许澄']
+        for n in owed[: len(helpers)]:
+            preferred = '许澄' if ROSTER[n]['部门'] == '农场' else '苏牧'
+            helper = preferred if preferred in helpers else helpers[0]
+            helpers.remove(helper)
+            p = self.people[n]
+            place = ROSTER[n]['地点']
+            self._move(helper, place, f'替{n}接值晚班')
+            self.people[helper]['shift'] = '替岗'
+            self._action(helper, f'翻开{place}值班簿，替{n}签收晚班。', 'cover')
+            self._move(n, '下层休息室', '交出本班，歇脚补休')
+            p['debt'] = max(0, p['debt'] - 1)
+            p['energy'] = min(98, p['energy'] + 18)
+            p['shift'] = '补休'
+            p['trust'][helper] = min(100, p['trust'].get(helper, 50) + 6)
+            self._action(n, f"{helper}实际替岗，领到一班补休；尚欠{p['debt']}班。", 'paid')
+            d['rested'].append(n)
+
+    def _honor_pledges(self):
+        d = self.data
+        for v in d['pledges']:
+            if v['due'] != self.day:
+                continue
+            n = v['to']
+            p = self.people[n]
+            # 允诺对象须真的读过原话，自己的交班已经产生。他人转述不等于看过原件。
+            if not any(m['source'] == v['source'] for m in p['memory']):
+                continue
+            if v['kind'] == 'rest':
+                kept = n in d['rested']
+                answer = '替班人今天到了。我把这班还休勾掉了。' if kept else '今天交班却没人替我。下次能把人名也填上吗？'
+            else:
+                kept = p['place'] == ROSTER[n]['地点']
+                if kept:
+                    answer = '交班时我已经回原岗。'
+                elif p['shift'] == '加班':
+                    answer = '交班时我仍留在借调台。请核对今天的排班。'
+                else:
+                    answer = f"交班时我在{p['place']}。请核对今天的排班。"
+            e = self._letter(n, MAYOR, f"你写的“{v['text']}”我看见了，{answer}")
+            if not kept:
+                self._remember(n, 'broken', '我看到的承诺在本人交班时落空。', e['id'])
+            trust = p['trust'].get(MAYOR, 50)
+            p['trust'][MAYOR] = min(100, trust + 5) if kept else max(0, trust - 6)
+
+    def _handoff(self):
+        d = self.data
+        self._compensate()
+        if d['support'] == 'water' and not d['support_used']:
+            for n in ('苏牧', '许澄'):
+                self._move(n, CANAL, '接晚班紧急清通滤网')
+                self._action(n, '晚班到渠口清淤，接上旁通。', 'clean')
+                self.people[n]['shift'] = '清渠'
+            d['water'] = min(6, d['water'] + 3)
+            self._letter('许澄', MAYOR, f"晚班旁通已接上，实测蓄水{d['water']}格。", 'water')
+            d['support_used'] = True
+        res = d['resolution']
+        volunteers = {}
+        if res:
+            for station, n in res['roster'].items():
+                corrections = [
+                    m['tag']
+                    for m in self.people[n]['memory']
+                    if m['day'] == self.day and m['tag'] in ('recall', 'renew')
+                ]
+                recalled = corrections and corrections[-1] == 'recall'
+                if (
+                    n not in d['rested']
+                    and self._recent(n, 'nomination')
+                    and self._case_for_meeting(n)
+                    and not recalled
+                ):
+                    volunteers[station] = n
+        for n in LOAN:
+            p = self.people[n]
+            if p['shift'] == '补休' or n in volunteers.values():
+                continue
+            if p['assignment'] == 'extend' and n in d['site_crew']:
+                self._move(n, '下层检修台', '晚班留台整理拆件，登记欠休')
+                p['shift'] = '加班'
+                p['debt'] += 1
+                p['energy'] = max(10, p['energy'] - 15)
+                self._action(n, f"白班点过名，晚班又留台；本人轮休簿累欠{p['debt']}班。", 'overtime')
+            else:
+                self._move(n, ROSTER[n]['地点'], '晚班归原岗，在本岗登记')
+                p['shift'] = '原岗'
+        overtime = sum(p['shift'] == '加班' for p in self.people.values())
+        spares = min(3 - d['spares'], overtime // 2)
+        if spares:
+            d['spares'] += spares
+            self._event('report', '检修台', MAYOR, f'晚班{overtime}人留台，预装了{spares}件替换件，明早点名后可直接装机。')
+        if d['water'] == 0:
+            d['wilted'] += 1
+            self._move('周梨', '中层种植区', '摘下失水的菜叶，重记食堂领菜数')
+            self._letter('周梨', MAYOR, f"今天尾渠干到收班，有一畦青菜失收。累计{d['wilted']}畦，今晚只能分半份菜。", 'harvest')
+        handed = []
+        for station, operators in STATIONS.items():
+            owner = '市政'
+            if station in volunteers:
+                n, owner = volunteers[station], '联席班'
+            else:
+                # 借班、补休和在另一处接班的人不能出现在本岗点名簿。
+                cover = next(
+                    (
+                        n
+                        for n in ('苏牧', '许澄')
+                        if self.people[n]['shift'] == '替岗' and self.people[n]['place'] == station
+                    ),
+                    None,
+                )
+                available = [n for n in operators if self.people[n]['shift'] not in ('加班', '补休', '领钥匙', '替岗')]
+                n = cover or next(iter(available), None)
+            if n is None:
+                self._event('report', station, MAYOR, f'{station}晚班无人接钥匙，旧班暂留。')
+                continue
+            self._move(n, station, f'接过钥匙，照{owner}班表值守')
+            self.people[n]['shift'] = '领钥匙'
+            text = f'{n}在{station}接过值班钥匙，签收{owner}班表。' + ('市政当班单被退回。' if owner == '联席班' else '')
+            proof = self._action(n, text, 'received_key')
+            entry = {'day': self.day, 'station': station, 'who': n, 'owner': owner, 'event': proof['id']}
+            handed.append(entry)
+            d['handovers'].append(entry)
+        self._honor_pledges()
+        summary = '；'.join(f"{r['station']}由{r['who']}照{r['owner']}班表接钥匙" for r in handed)
+        self._event('report', '交班登记台', MAYOR, '18时交班实录：' + summary + '。')
+        taken = {r['station'] for r in handed if r['owner'] == '联席班'}
+        if res and taken == set(STATIONS):
+            d['outcome'] = {
+                'won': False,
+                'title': '两把钥匙换了主人',
+                'text': f"第{res['day']}天的公开接管决议由{names(res['signers'])}联署。第{self.day}天18时，{summary}。两处市政派工均被退回。",
+            }
+        elif self.day == 10:
+            d['outcome'] = {'won': True, 'title': '十天任期届满', 'text': f'第十天18时最后交班已结算，{summary}。市政仍能调度地堡。'}
+        if res and not d['outcome']:
+            self._post('交班登记台', '联席班的接管决议未能在两处同时落实。钥匙去向见实际交班记录，本日临时班表到期。', 'withdraw')
+            d['resolution'] = d['petition'] = None
+
+    def _supper(self):
+        a, b, item = SUPPERS[self.day - 1]
+        present = []
+        for n in (a, b):
+            p = self.people[n]
+            if p['shift'] in ('加班', '领钥匙') or p['energy'] < 35:
+                continue
+            self._move(n, '中层食堂', '收工后赴饭约')
+            present.append(n)
+        if len(present) == 2:
+            self._talk(a, b, f'赶上了。给你留的{item}，收好。', 'supper')
+            for n, other in ((a, b), (b, a)):
+                p = self.people[n]
+                p['trust'][other] = min(100, p['trust'].get(other, 48) + 5)
+                p['energy'] = min(98, p['energy'] + (1 if self.data['water'] == 0 else 4))
+        elif present:
+            n = present[0]
+            self._letter(n, b if n == a else a, f'今天桌边留了空位。{item}我记着，下次再碰头。', 'missed')
+
+    def _step(self):
+        d = self.data
+        if self.hour == HOURS[-1]:
+            d.update(day=self.day + 1, hour=HOURS[0])
+            self._reply()
+            self._morning()
+            return
+        d['hour'] = HOURS[HOURS.index(self.hour) + 1]
+        self._reply()
+        {
+            9: self._work,
+            12: self._lunch,
+            14: self._water_round,
+            16: self._meeting,
+            18: self._handoff,
+            20: self._supper,
+        }[self.hour]()
+
+    def _brief(self):
+        d = self.data
+        if d['outcome']:
+            return d['outcome']['text']
+        if d['resolution']:
+            return '三层换班板已贴公开接管决议，18时才交两把钥匙。现在仍能更正借班、安排替岗。'
+        if d['petition']:
+            return '跨层联名已贴在换班板。18时看泵房和水渠谁接钥匙；下次会议前还来得及改排班。'
+        if self.day == 1 and self.hour < 9:
+            return '下层修泵、中层种植、上层管线路和记录。今天检修台想借林禾等人一班，约好晚班归建。9时点名，14时看水表，18时交钥匙。'
+        job = DAYS[self.day - 1][0]
+        return f"今天验收{job}。检修还积{d['backlog']}件，蓄水{d['water']}/6格。9时点名，14时核水，16时议班，18时交钥匙。"
+
+    def act(self, command):
+        d = self.data
+        if d['outcome']:
+            raise ValueError('本次任期已结束。')
+        kind = command.get('type')
+        if kind == 'advance':
+            target = command.get('target', 'step')
+            if target not in ('step', 'shift', 'day'):
+                raise ValueError('没有这个时间节点。')
+            start = self.day
+            self._step()
+            while not d['outcome'] and (
+                (target == 'shift' and self.hour != 18) or (target == 'day' and self.day == start)
+            ):
+                self._step()
+        elif kind == 'order':
+            self._order(command.get('id'))
+        elif kind in ('letter', 'notice'):
+            text = command.get('text')
+            if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000:
+                raise ValueError('请输入1至2000字。')
+            if kind == 'letter':
+                n = command.get('to')
+                if n not in self.people:
+                    raise ValueError('没有这位居民。')
+                e = self._letter(MAYOR, n, text)
+                d['pending'].append({'to': n, 'text': text})
+                self._promise(text, e['id'], private=n)
+            else:
+                e = self._post(MAYOR, text, 'notice')
+                self._promise(text, e['id'])
+        else:
+            raise ValueError('未知任期操作。')
+        return self.snapshot()
+
+    def snapshot(self):
+        d = self.data
+        log = d['log']
+        public = []
+        for n, p in self.people.items():
+            role = ROSTER[n]
+            public.append(
+                {
+                    'name': n,
+                    'role': role['岗位'],
+                    'dept': role['部门'],
+                    'place': p['place'],
+                    'floor': floor_at(n, p['place']),
+                    'activity': p['activity'],
+                }
+            )
+        shift_day = self.day + (self.hour >= 18)
+        next_shift = None if d['outcome'] else {'day': shift_day, 'minute': 18 * 60}
+        backend = '本地居民规则 · 私信可用本机模型' if self.responder else '本地居民规则 · 私信按本人经历答复'
+        if self.responder and d['reply_backend']:
+            backend = '本地居民规则 · 最近私信回信使用' + d['reply_backend']
+        return deepcopy(
+            {
+                'mode': 'campaign',
+                'seed': d['seed'],
+                'day': self.day,
+                'time': clock(self.hour),
+                'minute': self.hour * 60,
+                'people': public,
+                'events': log,
+                'inbox': [e for e in log if e['to'] == MAYOR],
+                'board': [e for e in log if e['kind'] == 'notice'],
+                'orders': self._orders(),
+                'outcome': d['outcome'],
+                'briefing': self._brief(),
+                'backend': backend,
+                'nextShift': next_shift,
+            }
+        )
+
+    def dump(self):
+        return deepcopy(self.data)
+
+    @classmethod
+    def restore(cls, state):
+        if state.get('version') != 1 or set(state.get('people', ())) != set(ROSTER):
+            raise ValueError('未能辨认十天任期存档。')
+        game = cls.__new__(cls)
+        game.responder = None
+        game.data = deepcopy(state)
+        return game

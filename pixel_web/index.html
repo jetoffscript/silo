@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#191d1a" />
+    <meta name="color-scheme" content="dark" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23e3b45d' d='M0 0h16v16H0z'/%3E%3Cpath fill='%23232622' d='M3 4h10v2H3zm0 3h10v2H3zm0 3h10v2H3z'/%3E%3C/svg%3E"
+    />
+    <title>18 号地堡 · 市长的十天</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="mast-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"
+            ><i></i><i></i><i></i
+          ></span>
+          <div class="brand-text">
+            <h1>18 号地堡</h1>
+            <span>市长的十天</span>
+          </div>
+        </div>
+        <nav class="file-menu" aria-label="游戏档案">
+          <button id="save" class="quiet" disabled>
+            <span data-icon="save"></span>存档</button
+          ><button id="load" class="quiet" disabled>
+            <span data-icon="folder"></span>读档</button
+          ><button id="new" class="outline" disabled>
+            <span data-icon="new"></span>新开局
+          </button>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div id="connection" class="connection" role="status">正在接入地堡…</div>
+      <div class="workspace" id="workspace" hidden>
+        <section class="monitor panel" aria-labelledby="map-heading">
+          <div class="panel-head">
+            <h2 id="map-heading">
+              <span class="section-icon" data-icon="layers"></span>地堡剖面
+            </h2>
+            <div class="map-head-actions">
+              <button
+                id="names"
+                class="small-quiet"
+                aria-pressed="false"
+                aria-label="显示居民姓名"
+                title="显示居民姓名"
+              >
+                <span data-icon="tag"></span
+                ><span class="name-caption">姓名</span></button
+              ><button class="small-quiet roster-link" id="roster">
+                <span data-icon="people"></span><span id="people-count"></span
+                ><span data-icon="chevron"></span>
+              </button>
+            </div>
+          </div>
+          <div class="map-scroll">
+            <div id="scene">
+              <canvas
+                id="map"
+                width="636"
+                height="328"
+                aria-hidden="true"
+              ></canvas>
+              <div id="residents" aria-label="剖面中的居民"></div>
+              <div id="floor-tags" aria-hidden="true"></div>
+            </div>
+          </div>
+          <div class="timebar">
+            <div class="clockpack">
+              <span id="day"></span><strong id="clock"></strong
+              ><span id="clock-state" class="paused"></span>
+            </div>
+            <div class="transport">
+              <button id="play" title="运行 / 暂停（空格）" aria-label="运行">
+                <span data-icon="play"></span></button
+              ><button id="step" title="推进一个时段">
+                <span data-icon="step"></span><span>一步</span></button
+              ><button id="fast" class="advance">
+                <span data-icon="forward"></span><span>到交班</span></button
+              ><button id="fast-day" class="advance">
+                <span data-icon="sun"></span><span>到次日</span>
+              </button>
+            </div>
+          </div>
+        </section>
+        <aside class="desk panel" aria-labelledby="desk-heading">
+          <div class="panel-head">
+            <h2 id="desk-heading">
+              <span class="section-icon" data-icon="desk"></span>市长办公桌
+            </h2>
+            <span class="desk-lamp" aria-hidden="true"></span>
+          </div>
+          <div class="desk-inner">
+            <article class="brief-paper">
+              <div class="paper-title">
+                <span data-icon="file"></span>
+                <h3>交接备忘</h3>
+              </div>
+              <p id="brief"></p>
+            </article>
+            <section class="order-section">
+              <h3><span data-icon="stamp"></span>正式指令</h3>
+              <div id="orders"></div>
+            </section>
+            <div class="compose-actions">
+              <button id="notice" class="secondary">
+                <span data-icon="broadcast"></span>发通告</button
+              ><button id="letter" class="secondary">
+                <span data-icon="mail"></span>写私信
+              </button>
+            </div>
+            <section class="people-shortcuts">
+              <div class="shortcut-head">
+                <h3>跟随居民</h3>
+                <button id="more-people" class="small-quiet">
+                  全部名册 <span data-icon="chevron"></span>
+                </button>
+              </div>
+              <div id="people-shortcuts"></div>
+            </section>
+          </div>
+        </aside>
+        <section class="records panel" aria-labelledby="records-heading">
+          <div class="records-head">
+            <h2 id="records-heading">
+              <span class="section-icon" data-icon="log"></span>值班记录
+            </h2>
+            <nav id="tabs" aria-label="记录分类"></nav>
+          </div>
+          <div id="journal"></div>
+        </section>
+      </div>
+    </main>
+    <dialog id="dialog">
+      <div class="dialog-head">
+        <h2 id="dialog-title"></h2>
+        <button id="dialog-close" class="icon-btn" aria-label="关闭">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div id="dialog-body"></div>
+    </dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

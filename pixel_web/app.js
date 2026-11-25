@@ -1,0 +1,690 @@
+import { SiloMap, portrait } from "./art.js";
+import { glyph, icon } from "./icons.js";
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+function button(text, cls, handler, symbol) {
+  const b = el("button", cls);
+  b.type = "button";
+  if (symbol) b.append(glyph(symbol));
+  b.append(document.createTextNode(text));
+  b.addEventListener("click", handler);
+  return b;
+}
+for (const n of document.querySelectorAll("[data-icon]"))
+  n.append(icon(n.dataset.icon));
+const scene = new SiloMap($("map"), $("residents"), $("floor-tags"), follow);
+const dialog = $("dialog"),
+  body = $("dialog-body"),
+  conn = $("connection");
+const types = {
+  action: ["现场动作", "action"],
+  talk: ["当面交谈", "talk"],
+  report: ["送达报告", "file"],
+  letter: ["私信", "mail"],
+  notice: ["公开通告", "broadcast"],
+};
+let state = null,
+  selected = "",
+  tab = "live",
+  limit = 5,
+  pending = false,
+  run = null,
+  timer = 0,
+  toastTimer = 0;
+const ended = () => Boolean(state?.outcome || state?.shiftComplete);
+const stamp = (s) => s.day * 1440 + s.minute;
+function toast(text) {
+  clearTimeout(toastTimer);
+  $("toast").textContent = text;
+  $("toast").classList.add("visible");
+  toastTimer = setTimeout(() => $("toast").classList.remove("visible"), 3200);
+}
+function showDialog(title) {
+  stop();
+  $("dialog-title").textContent = title;
+  body.replaceChildren();
+  if (!dialog.open) dialog.showModal();
+}
+$("dialog-close").addEventListener("click", () => dialog.close());
+dialog.addEventListener("click", (e) => {
+  if (e.target !== dialog) return;
+  const r = dialog.getBoundingClientRect();
+  if (
+    e.clientX < r.left ||
+    e.clientX > r.right ||
+    e.clientY < r.top ||
+    e.clientY > r.bottom
+  )
+    dialog.close();
+});
+function showConnection(message) {
+  conn.hidden = false;
+  conn.replaceChildren(
+    document.createTextNode(message),
+    button("重新连接", "secondary", connect),
+  );
+}
+async function connect() {
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (!res.ok) throw Error("地堡服务暂时无法连接。");
+    const data = await res.json();
+    apply(data, true);
+    conn.hidden = true;
+    $("workspace").hidden = false;
+  } catch {
+    showConnection("无法读取地堡时钟。确认本机试玩服务已启动后重新连接。");
+  }
+}
+function reportError(message) {
+  stop();
+  if (dialog.open) {
+    let err = body.querySelector(".form-error");
+    if (!err) {
+      err = el("p", "form-error");
+      err.setAttribute("role", "alert");
+      body.prepend(err);
+    }
+    err.textContent = message;
+  } else {
+    conn.hidden = false;
+    conn.className = "connection game-error";
+    conn.replaceChildren(
+      document.createTextNode(message),
+      button("关闭", "small-quiet", () => (conn.hidden = true)),
+    );
+  }
+}
+async function act(cmd, opts = {}) {
+  if (pending || !state) return false;
+  if (!opts.continuous) stop();
+  pending = true;
+  controls();
+  let ok = false;
+  try {
+    const res = await fetch("/api/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...cmd,
+        expectedRevision: state.revision,
+        requestId: crypto.randomUUID(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      if (res.status === 409) {
+        stop();
+        await connect();
+      }
+      throw Error(data.error || "操作未完成。");
+    }
+    conn.hidden = true;
+    if (opts.close && dialog.open) dialog.close();
+    apply(data, cmd.type === "new" || cmd.type === "load");
+    if (opts.message) toast(opts.message);
+    ok = true;
+  } catch (e) {
+    reportError(
+      e instanceof TypeError
+        ? "连接中断，请重新连接以核对当前时钟。"
+        : e.message,
+    );
+    if (e instanceof TypeError) {
+      conn.hidden = false;
+      conn.replaceChildren(
+        document.createTextNode("连接中断，请重新读取当前世界。"),
+        button("重新连接", "secondary", connect),
+      );
+    }
+  } finally {
+    pending = false;
+    controls();
+  }
+  return ok;
+}
+function apply(data, reset) {
+  const old = state;
+  state = data;
+  if (reset) {
+    stop();
+    selected = "";
+    tab = "live";
+    limit = 5;
+    scene.select("");
+  }
+  $("people-count").textContent = `${state.people.length} 位居民`;
+  $("day").textContent = `第 ${state.day} 天`;
+  $("clock").textContent = state.time;
+  $("brief").textContent = state.briefing;
+  const title = document.querySelector(".paper-title h3");
+  title.textContent = state.shiftComplete
+    ? "点名报告"
+    : state.outcome
+      ? "任期结算"
+      : "交接备忘";
+  scene.update(state.people, reset);
+  scene.observe(state.events, state.day, state.time);
+  drawShortcuts();
+  drawOrders();
+  drawFollow();
+  drawRecords();
+  finishStrip();
+  controls();
+  if (ended()) stop();
+  if (state.outcome && (!old?.outcome || reset) && state.mode === "campaign")
+    showOutcome();
+  else if (state.shiftComplete && !old?.shiftComplete && !reset) {
+    toast("本班点名已完成。");
+    tab = "inbox";
+    drawRecords();
+  }
+}
+function drawShortcuts() {
+  const root = $("people-shortcuts");
+  if (root.children.length && root.dataset.mode === state.mode) return;
+  root.dataset.mode = state.mode;
+  root.replaceChildren();
+  for (const p of [...state.people]
+    .filter((p) => p.role.includes("代表"))
+    .sort((a, b) => b.floor - a.floor)) {
+    const b = button("", "resident-card", () => follow(p.name));
+    b.title = `跟随${p.name}，${p.role}`;
+    b.append(portrait(p.name), el("strong", "", p.name));
+    root.append(b);
+  }
+}
+$("more-people").onclick = () => $("roster").click();
+function drawOrders() {
+  const root = $("orders");
+  root.replaceChildren();
+  const signed =
+    state.mode === "campaign"
+      ? state.board.filter((e) => e.day === state.day && e.tag === "order")
+      : [];
+  for (const order of state.orders) {
+    const isLoan = ["one", "extend"].includes(order.id);
+    const revising = signed.some((e) =>
+      isLoan ? Boolean(e.loanMode) : !e.loanMode,
+    );
+    const b = button(
+      (revising ? "更正为：" : "") + order.label,
+      "order-choice",
+      () =>
+        act({ type: "order", id: order.id }, { message: "正式指令已签发。" }),
+    );
+    b.dataset.order = order.id;
+    b.append(glyph("chevron"));
+    root.append(b);
+  }
+  if (!state.orders.length) {
+    let text = "当前没有待签指令。";
+    if (state.mode === "campaign" && state.minute >= 18 * 60)
+      text = "本日交班已结算。可查阅值班记录，或推进至次日。";
+    if (state.mode === "shift" && state.nextShift && !ended()) {
+      const m = state.nextShift.minute;
+      text = `已签发，${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")} 点名。`;
+    }
+    if (ended())
+      text = state.shiftComplete ? "本班已经点名。" : "本次任期已结束。";
+    root.append(el("p", "order-empty", text));
+  }
+}
+function finishStrip() {
+  const monitor = document.querySelector(".monitor");
+  monitor.querySelector(".finish-note")?.remove();
+  if (!ended()) return;
+  const strip = el("div", "finish-note");
+  strip.append(
+    el(
+      "strong",
+      "",
+      state.shiftComplete ? "本班点名已完成" : state.outcome.title,
+    ),
+    button(
+      state.shiftComplete ? "从第一天上任" : "查看结算",
+      "secondary",
+      state.shiftComplete ? () => newGame("campaign") : showOutcome,
+      "flag",
+    ),
+  );
+  monitor.append(strip);
+}
+function showOutcome() {
+  showDialog("任期结算");
+  const out = state.outcome;
+  if (!out) return;
+  const title = el("h3", "outcome-title");
+  title.append(glyph("flag"), document.createTextNode(out.title));
+  body.append(title, el("p", "outcome-copy", out.text));
+  const actions = el("div", "dialog-actions");
+  actions.append(
+    button("查看值班记录", "secondary", () => {
+      dialog.close();
+      chooseTab("live");
+    }),
+    button("新开局", "form-button primary", () => newGame("campaign")),
+  );
+  body.append(actions);
+}
+function controls() {
+  if (!state) return;
+  const over = ended();
+  $("save").disabled = pending;
+  $("load").disabled = pending || !state.canLoad;
+  $("new").disabled = pending;
+  $("load").title = state.canLoad ? "恢复已保存的进度" : "还没有存档";
+  for (const id of ["notice", "letter", "step", "fast", "fast-day"])
+    $(id).disabled = pending || over;
+  for (const b of document.querySelectorAll(
+    "#orders button,button[data-busy],#dialog-body button[type=submit]",
+  ))
+    b.disabled = pending || (b.hasAttribute("data-world") && over);
+  $("fast-day").hidden = state.mode === "shift";
+  $("play").disabled = over || (!run && pending);
+  $("play").setAttribute("aria-label", run ? "暂停" : "运行");
+  $("play").title = run ? "暂停（空格）" : "运行（空格）";
+  $("play").replaceChildren(glyph(run ? "pause" : "play"));
+  $("clock-state").className = run ? "" : "paused";
+  $("clock-state").textContent = run
+    ? run.mode === "play"
+      ? "运行中"
+      : "快进中"
+    : pending
+      ? "办理中"
+      : "已暂停";
+  $("fast").classList.toggle("active", run?.mode === "shift");
+  $("fast-day").classList.toggle("active", run?.mode === "day");
+}
+function stop() {
+  clearTimeout(timer);
+  run = null;
+  scene.running = false;
+  if (state) {
+    controls();
+    scene.draw();
+  }
+}
+function start(mode) {
+  if (run) {
+    stop();
+    if (mode === "play") return;
+  }
+  if (ended() || pending) return;
+  if (state.mode === "shift" && mode === "shift" && !state.nextShift) {
+    toast("班表仍待签发。请签发正式排班，或点“一步”继续观察。");
+    return;
+  }
+  const next = state.nextShift;
+  const target = mode === "shift" && next ? stamp(next) : null;
+  const token = (run = { mode, target, day: state.day });
+  scene.running = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  scene.draw();
+  controls();
+  async function tick() {
+    if (run !== token) return;
+    const prev = stamp(state);
+    if (!(await act({ type: "advance", target: "step" }, { continuous: true })))
+      return;
+    if (run !== token) return;
+    const t = stamp(state);
+    if (
+      ended() ||
+      t <= prev ||
+      (mode === "day" && state.day > token.day) ||
+      (mode === "shift" &&
+        (target !== null
+          ? t >= target
+          : state.day > token.day || state.minute >= 18 * 60))
+    ) {
+      stop();
+      return;
+    }
+    timer = setTimeout(tick, mode === "play" ? 1200 : 260);
+  }
+  timer = setTimeout(tick, mode === "play" ? 400 : 150);
+}
+$("play").addEventListener("click", () => (run ? stop() : start("play")));
+$("step").addEventListener("click", () =>
+  act({ type: "advance", target: "step" }),
+);
+$("fast").addEventListener("click", () => start("shift"));
+$("fast-day").addEventListener("click", () => start("day"));
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stop();
+});
+window.addEventListener("pagehide", stop);
+document.addEventListener("keydown", (e) => {
+  if (
+    e.code === "Space" &&
+    !e.repeat &&
+    !dialog.open &&
+    !e.altKey &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.target.closest("button,input,select,textarea,[contenteditable]") &&
+    state
+  ) {
+    e.preventDefault();
+    if (run) stop();
+    else start("play");
+  }
+});
+function follow(name) {
+  if (!state.people.some((p) => p.name === name)) return;
+  selected = name;
+  scene.select(name);
+  scene.reveal(name);
+  tab = "follow";
+  limit = 5;
+  drawFollow();
+  drawRecords();
+  if (dialog.open) dialog.close();
+}
+function unfollow() {
+  selected = "";
+  scene.select("");
+  if (tab === "follow") tab = "live";
+  limit = 5;
+  drawFollow();
+  drawRecords();
+}
+function drawFollow() {
+  const monitor = document.querySelector(".monitor");
+  monitor.querySelector(".follow-bar")?.remove();
+  if (!selected) return;
+  const p = state.people.find((p) => p.name === selected);
+  if (!p) {
+    unfollow();
+    return;
+  }
+  const row = el("div", "follow-bar"),
+    details = el("div", "follow-details");
+  details.append(
+    el("h3", "", `${p.name} · ${p.role}`),
+    el("p", "", `${p.place}　${p.activity}`),
+  );
+  const mail = button(
+    "写私信",
+    "secondary",
+    () => compose("letter", p.name),
+    "mail",
+  );
+  mail.setAttribute("data-busy", "");
+  mail.setAttribute("data-world", "");
+  mail.disabled = pending || ended();
+  const close = button("结束跟随", "small-quiet", unfollow);
+  row.append(portrait(p.name), details, mail, close);
+  monitor.querySelector(".timebar").after(row);
+}
+$("roster").addEventListener("click", () => {
+  showDialog("居民名册");
+  const dir = el("div", "directory");
+  for (const [f, title] of [
+    [3, "上层 · IT 部"],
+    [2, "中层 · 农场"],
+    [1, "下层 · 机械部"],
+  ]) {
+    const people = state.people.filter((p) => Number(p.floor) === f);
+    dir.append(el("h3", "", `${title}（${people.length}）`));
+    const grid = el("div", "person-grid");
+    for (const p of people) {
+      const b = button(p.name, "", () => follow(p.name));
+      b.prepend(portrait(p.name));
+      b.title = `${p.role} · ${p.place}`;
+      grid.append(b);
+    }
+    dir.append(grid);
+  }
+  body.append(dir);
+});
+$("names").addEventListener("click", () => {
+  const on = $("residents").classList.toggle("show-names");
+  $("names").setAttribute("aria-pressed", String(on));
+  $("names").setAttribute("aria-label", on ? "隐藏居民姓名" : "显示居民姓名");
+});
+function chooseTab(value) {
+  tab = value;
+  limit = 5;
+  drawRecords();
+}
+function followed(e) {
+  const list = (v) =>
+    Array.isArray(v)
+      ? v.map(String)
+      : String(v || "")
+          .split(/[、，,；;]/)
+          .map((s) => s.trim());
+  return list(e.from).includes(selected) || list(e.to).includes(selected);
+}
+function drawRecords() {
+  const tabs = $("tabs");
+  tabs.replaceChildren();
+  const choices = [
+    ["live", "现场"],
+    ["inbox", "来信"],
+    ["board", "公告栏"],
+  ];
+  if (selected) choices.unshift(["follow", `跟随${selected}`]);
+  for (const [id, label] of choices) {
+    const b = button(label, "tab", () => chooseTab(id));
+    b.setAttribute("aria-pressed", String(id === tab));
+    if (id === "inbox" && state.inbox.length)
+      b.append(el("small", "", state.inbox.length));
+    tabs.append(b);
+  }
+  let list;
+  if (tab === "board") list = state.board;
+  else if (tab === "inbox") list = state.inbox;
+  else if (tab === "follow") list = state.events.filter(followed);
+  else
+    list = state.events.filter(
+      (x) =>
+        x.kind === "action" ||
+        x.kind === "talk" ||
+        x.kind === "notice" ||
+        (x.kind === "report" && x.to === "市长"),
+    );
+  const root = $("journal");
+  root.replaceChildren();
+  let newest = list.slice().reverse();
+  if (!newest.length) {
+    root.append(
+      el(
+        "p",
+        "empty",
+        {
+          follow: `还没有记录到${selected}参与的交谈、信件或动作。`,
+          live: "这里还没有现场记录。",
+          inbox: "市长桌上还没有来信。",
+          board: "公告栏上还没有张贴通告。",
+        }[tab],
+      ),
+    );
+    return;
+  }
+  for (const e of newest.slice(0, limit)) {
+    const row = el("article", "log-row");
+    const [label, symbol] = types[e.kind] || ["记录", "log"];
+    const kind = el("span", "log-kind " + e.kind);
+    kind.append(glyph(symbol), document.createTextNode(label));
+    const content = el("div", "log-content");
+    const where = e.place && e.kind === "talk" ? ` · ${e.place}` : "";
+    const party = String(e.from || "") + (e.to ? ` → ${e.to}` : "") + where;
+    if (party) content.append(el("span", "log-party", party));
+    content.append(el("p", "log-text", e.text));
+    row.append(
+      el("time", "log-time", `D${String(e.day).padStart(2, "0")} ${e.time}`),
+      kind,
+      content,
+    );
+    root.append(row);
+  }
+  if (newest.length > limit)
+    root.append(
+      button(`更早记录（${newest.length - limit}）`, "small-quiet more", () => {
+        limit += 15;
+        drawRecords();
+      }),
+    );
+}
+function label(text, input) {
+  const n = el("label", "", text);
+  n.append(input);
+  return n;
+}
+function compose(kind, recipient = "") {
+  if (ended() || pending) return;
+  const isMail = kind === "letter";
+  showDialog(isMail ? "写私信" : "发布公开通告");
+  const f = el("form");
+  let select;
+  if (isMail) {
+    select = el("select");
+    for (const p of state.people) {
+      const opt = el("option", "", `${p.name} · ${p.role}`);
+      opt.value = p.name;
+      select.append(opt);
+    }
+    if (recipient || selected) select.value = recipient || selected;
+    f.append(label("收件人", select));
+  } else {
+    f.append(
+      el(
+        "p",
+        "dialog-hint",
+        state.mode === "shift"
+          ? "通告将以市长名义贴在中层农场门口。排班须在办公桌单独签发。"
+          : "通告由市长署名张贴。排班须在办公桌单独签发。",
+      ),
+    );
+  }
+  const text = el("textarea");
+  text.required = true;
+  text.maxLength = 2000;
+  text.rows = 4;
+  f.append(label(isMail ? "信件正文" : "通告正文", text));
+  const actions = el("div", "dialog-actions");
+  const submit = el(
+    "button",
+    "form-button primary",
+    isMail ? "寄出私信" : "签名张贴",
+  );
+  submit.type = "submit";
+  actions.append(
+    button("取消", "secondary", () => dialog.close()),
+    submit,
+  );
+  f.append(actions);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!text.value.trim()) {
+      text.setCustomValidity("请输入正文。");
+      text.reportValidity();
+      return;
+    }
+    const success = await act(
+      isMail
+        ? { type: "letter", to: select.value, text: text.value.trim() }
+        : { type: "notice", text: text.value.trim() },
+      { close: true, message: isMail ? "私信已寄出。" : "市长通告已张贴。" },
+    );
+    if (success) {
+      if (isMail) follow(select.value);
+      else chooseTab("board");
+    }
+  });
+  text.oninput = () => text.setCustomValidity("");
+  body.append(f);
+  text.focus();
+}
+$("notice").onclick = () => compose("notice");
+$("letter").onclick = () => compose("letter");
+function newGame(initial = "shift") {
+  if (pending) return;
+  showDialog("新开局");
+  let mode = initial;
+  const f = el("form"),
+    options = el("div", "radio-line");
+  const choices = [
+    ["shift", "接手排班", "第 2 天 08:13 · 排班切片"],
+    ["campaign", "十天任期", "第 1 天 · 从头上任"],
+  ];
+  function setMode(m) {
+    mode = m;
+    for (const child of options.children)
+      child.setAttribute("aria-pressed", String(child.dataset.mode === m));
+  }
+  for (const [value, title, detail] of choices) {
+    const choice = button(title, "", () => setMode(value));
+    choice.dataset.mode = value;
+    choice.append(el("span", "", detail));
+    options.append(choice);
+  }
+  setMode(initial);
+  f.append(options);
+  const seed = el("input");
+  seed.type = "number";
+  seed.min = "0";
+  seed.max = "4294967295";
+  seed.step = "1";
+  seed.placeholder = "随机";
+  f.append(label("世界种子（可选）", seed));
+  f.append(
+    el("p", "dialog-hint", "开启后会替换当前进度。已保存的存档可随时读回。"),
+  );
+  const actions = el("div", "dialog-actions");
+  const submit = el("button", "form-button primary", "开始");
+  submit.type = "submit";
+  actions.append(
+    button("取消", "secondary", () => dialog.close()),
+    submit,
+  );
+  f.append(actions);
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const cmd = { type: "new", mode };
+    if (seed.value !== "") cmd.seed = Number(seed.value);
+    act(cmd, { close: true, message: "新一局已开始。" });
+  };
+  body.append(f);
+}
+function confirmAction(title, text, action, submitTitle, message) {
+  showDialog(title);
+  body.append(el("p", "dialog-hint", text));
+  const actions = el("div", "dialog-actions");
+  const b = button(submitTitle, "form-button primary", () =>
+    act({ type: action }, { close: true, message }),
+  );
+  b.setAttribute("data-busy", "");
+  actions.append(
+    button("取消", "secondary", () => dialog.close()),
+    b,
+  );
+  body.append(actions);
+}
+$("new").onclick = () => newGame();
+$("save").onclick = () =>
+  state.canLoad
+    ? confirmAction(
+        "覆盖存档",
+        "用当前进度替换已保存的进度。",
+        "save",
+        "覆盖存档",
+        "进度已保存。",
+      )
+    : act({ type: "save" }, { message: "进度已保存。" });
+$("load").onclick = () =>
+  confirmAction(
+    "读取存档",
+    "将回到上次保存时的地堡和时钟。",
+    "load",
+    "读取存档",
+    "已恢复存档。",
+  );
+connect();
