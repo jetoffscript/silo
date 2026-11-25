@@ -1,3 +1,4 @@
+import { updatePerspective, showSource, closingLetter } from "./perspective.js";
 import { SiloMap, portrait } from "./art.js";
 import { glyph, icon } from "./icons.js";
 const $ = (id) => document.getElementById(id);
@@ -151,6 +152,7 @@ async function act(cmd, opts = {}) {
 function apply(data, reset) {
   const old = state;
   state = data;
+  updatePerspective(state, (value) => act({type: "perspective", value}));
   if (reset) {
     stop();
     selected = "";
@@ -168,7 +170,7 @@ function apply(data, reset) {
     : state.outcome
       ? "任期结算"
       : "交接备忘";
-  scene.update(state.people, reset);
+  scene.update(state.people, reset, state.map, state.day + "/" + state.time, Boolean(run && run.mode !== "play"));
   scene.observe(state.events, state.day, state.time);
   drawShortcuts();
   drawOrders();
@@ -262,6 +264,12 @@ function showOutcome() {
   const title = el("h3", "outcome-title");
   title.append(glyph("flag"), document.createTextNode(out.title));
   body.append(title, el("p", "outcome-copy", out.text));
+  const witness = closingLetter(state.inbox, state.day);
+  if (witness) {
+    const letter = el("blockquote", "brief-paper");
+    letter.append(el("p", "", witness.text), el("footer", "", `第${witness.day}天 ${witness.time}　${witness.from} 致市长`));
+    body.append(letter);
+  }
   const actions = el("div", "dialog-actions");
   actions.append(
     button("查看值班记录", "secondary", () => {
@@ -345,7 +353,7 @@ function start(mode) {
       stop();
       return;
     }
-    timer = setTimeout(tick, mode === "play" ? 1200 : 260);
+    timer = setTimeout(tick, Math.max(scene.remaining(),mode === "play" ? 1200 : 260));
   }
   timer = setTimeout(tick, mode === "play" ? 400 : 150);
 }
@@ -375,6 +383,8 @@ document.addEventListener("keydown", (e) => {
     else start("play");
   }
 });
+scene.onManualFloor = unfollow;
+scene.onReplay = stop;
 function follow(name) {
   if (!state.people.some((p) => p.name === name)) return;
   selected = name;
@@ -518,6 +528,7 @@ function drawRecords() {
     const party = String(e.from || "") + (e.to ? ` → ${e.to}` : "") + where;
     if (party) content.append(el("span", "log-party", party));
     content.append(el("p", "log-text", e.text));
+    showSource(content, e, state.events);
     row.append(
       el("time", "log-time", `D${String(e.day).padStart(2, "0")} ${e.time}`),
       kind,

@@ -163,6 +163,28 @@ class CampaignTests(unittest.TestCase):
         until(other, 1, 12)
         self.assertFalse({'water', 'rest'} & {o['id'] for o in other.snapshot()['orders']})
 
+    def test_closed_roll_call_only_allows_changes_to_existing_loans(self):
+        quiet = Campaign(18)
+        advance(quiet)
+        ids = {o['id'] for o in quiet.snapshot()['orders']}
+        self.assertFalse({'one', 'extend'} & ids)
+        before = quiet.dump()
+        with self.assertRaises(ValueError):
+            order(quiet, 'one')
+        self.assertEqual(quiet.dump(), before)
+        self.assertIn('点名已结束', quiet.snapshot()['briefing'])
+
+        active = Campaign(18)
+        order(active, 'extend')
+        until(active, 1, 16)
+        self.assertEqual(
+            next(o['label'] for o in active.snapshot()['orders'] if o['id'] == 'one'), '撤回续借，今晚归还借班人员'
+        )
+        order(active, 'one')
+        self.assertTrue(any('今晚归还' in e['text'] for e in active.snapshot()['board']))
+        advance(active, 'shift')
+        self.assertTrue(all(not active.people[n]['debt'] for n in active.data['site_crew']))
+
     def test_private_rest_promise_followed_by_actual_relief_or_missed_shift(self):
         game = Campaign(18)
         game.act({'type': 'letter', 'to': '林禾', 'text': '林禾今日补休。'})
@@ -189,7 +211,7 @@ class CampaignTests(unittest.TestCase):
         self.assertIsNone(game.snapshot()['outcome'])
 
     def test_final_handoff_can_lose_on_day_ten(self):
-        game = Campaign(18)
+        game = Campaign(2)
         for day in range(1, 11):
             order(game, 'water' if day < 7 else 'extend')
             s = advance(game, 'day')

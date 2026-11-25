@@ -42,7 +42,7 @@
         <section class="monitor panel" aria-labelledby="map-heading">
           <div class="panel-head">
             <h2 id="map-heading">
-              <span class="section-icon" data-icon="layers"></span>地堡剖面
+              <span class="section-icon" data-icon="layers"></span>地堡平面图
             </h2>
             <div class="map-head-actions">
               <button
@@ -60,6 +60,7 @@
               </button>
             </div>
           </div>
+          <div class="floor-controls"><nav id="floor-switch" aria-label="查看楼层"></nav><button type="button" class="small-quiet" id="replay-path" title="重看上一时段的脚步" disabled><span data-icon="eye"></span>重看行程</button></div>
           <div class="map-scroll">
             <div id="scene">
               <canvas
@@ -68,8 +69,8 @@
                 height="328"
                 aria-hidden="true"
               ></canvas>
-              <div id="residents" aria-label="剖面中的居民"></div>
-              <div id="floor-tags" aria-hidden="true"></div>
+              <div id="residents" aria-label="楼层中的居民"></div>
+              <div id="floor-tags" aria-hidden="true"></div><span id="route-status" role="status"></span>
             </div>
           </div>
           <div class="timebar">
