@@ -1,5 +1,5 @@
 import { painter, personSprite, hash } from "./sprites.js";
-import { TILE, buildFloor, departments } from "./rooms.js";
+import { TILE, buildFloor, departments, environmentLayer } from "./rooms.js";
 import { icon } from "./icons.js";
 export { portrait } from "./sprites.js";
 const same = (a, b) =>
@@ -35,6 +35,14 @@ function travelPose(route, tick, initial) {
     phase: (Math.floor(tick * 2) % 2) + 1,
   };
 }
+function dutyLabel(event) {
+  if (!event || event.kind !== "action") return "";
+  const text = event.text;
+  if (/接过值班钥匙|签收.+班表/.test(text)) return "接钥匙";
+  if (/点名到场|到联班岗位|接过清淤班/.test(text)) return "到岗";
+  if (text === "留在原岗") return "原岗";
+  return "";
+}
 export class SiloMap {
   constructor(canvas, container, tags, onPick) {
     this.canvas = canvas;
@@ -44,6 +52,8 @@ export class SiloMap {
     this.onPick = onPick;
     this.buttons = new Map();
     this.signs = new Map();
+    this.layers=new Map();this.objectButtons=new Map();this.environmentKey=null;
+    this.objects=document.createElement("div");this.objects.id="map-objects";this.canvas.parentElement.append(this.objects);
     this.faces = new Map();
     this.routes = new Map();
     this.selected = "";
@@ -52,6 +62,7 @@ export class SiloMap {
     this.frames = new Map();
     this.counts = new Map();
     this.lastEvents = new Map();
+    this.duties = new Map();
     this.replay = false;
     this.installCaptions();
     this.running = false;
@@ -60,6 +71,7 @@ export class SiloMap {
     this.worldTick = "";
     this.mapKey = "";
     this.tabs = document.getElementById("floor-switch");
+    this.installKeyboard();
     this.tabs.addEventListener("click", (e) => {
       const b = e.target.closest("[data-floor]");
       if (!b) return;
@@ -72,11 +84,122 @@ export class SiloMap {
       this.rewind();
     });
   }
+  installKeyboard() {
+    const panel = this.canvas.parentElement;
+    panel.tabIndex = 0;
+    panel.setAttribute("role", "group");
+    panel.setAttribute(
+      "aria-label",
+      "楼层地图。方向键选人，回车跟随，上下翻页切层。",
+    );
+    const hint = document.createElement("span");
+    hint.id = "map-navigation-hint";
+    hint.hidden = true;
+    hint.textContent = "方向键选人　回车跟随　PgUp / PgDn 切层";
+    panel.append(hint);
+    panel.addEventListener("focusin", (e) => {
+      hint.hidden = !e.target.matches(":focus-visible");
+    });
+    panel.addEventListener("focusout", (e) => {
+      if (!panel.contains(e.relatedTarget)) hint.hidden = true;
+    });
+    const switchBy = (delta) => {
+      const next = Math.min(3, Math.max(1, this.floor + delta));
+      if (next === this.floor) return;
+      this.onManualFloor?.();
+      this.setFloor(next);
+      this.draw();
+      panel.focus({ preventScroll: true });
+    };
+    panel.addEventListener("keydown", (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest(".map-object")) return;
+      if (e.key === "PageUp" || e.key === "PageDown") {
+        e.preventDefault();
+        switchBy(e.key === "PageUp" ? 1 : -1);
+        return;
+      }
+      const arrows = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      if (!arrows[e.key] && !(e.key === "Enter" && e.target === panel)) return;
+      e.preventDefault();
+      const visible = [...this.buttons.values()].filter((b) => !b.hidden);
+      const active = e.target.closest(".resident-hit");
+      if (e.key === "Enter") {
+        const b =
+          visible.find((b) => b.dataset.name === this.selected) || visible[0];
+        if (b) b.click();
+        return;
+      }
+      let next;
+      if (active) {
+        const [dx, dy] = arrows[e.key],
+          x = active.offsetLeft,
+          y = active.offsetTop;
+        let best = Infinity;
+        for (const b of visible) {
+          const a = b.offsetLeft - x,
+            c = b.offsetTop - y;
+          const forward = a * dx + c * dy;
+          if (forward <= 0) continue;
+          const score = Math.abs(a * dy - c * dx) * 2 + Math.hypot(a, c);
+          if (score < best) {
+            next = b;
+            best = score;
+          }
+        }
+      } else
+        next =
+          visible.find((b) => b.dataset.name === this.selected) ||
+          visible.sort(
+            (a, b) => a.offsetTop - b.offsetTop || a.offsetLeft - b.offsetLeft,
+          )[0];
+      if (next) {
+        next.focus({ preventScroll: true });
+        this.reveal(next.dataset.name);
+        hint.hidden = false;
+      }
+    });
+    this.tabs.addEventListener("keydown", (e) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const keys = Array.from(this.tabs.children);
+      let idx = keys.indexOf(e.target.closest("button"));
+      if (idx < 0) return;
+      idx =
+        e.key === "Home"
+          ? 0
+          : e.key === "End"
+            ? keys.length - 1
+            : (idx + (e.key === "ArrowRight" ? 1 : -1) + keys.length) %
+              keys.length;
+      keys[idx].click();
+      keys[idx].focus();
+    });
+  }
   installCaptions() {
     this.caption = document.createElement("span");
     this.caption.className = "walk-caption";
     this.caption.hidden = true;
+    const outer = this.canvas.parentElement.parentElement;
     this.canvas.parentElement.append(this.caption);
+    const pin = () => {
+      this.caption.style.left = outer.scrollLeft + 7 + "px";
+      this.caption.style.width = Math.max(150, outer.clientWidth - 92) + "px";
+      const status = document.getElementById("route-status");
+      if (status)
+        status.style.right =
+          Math.max(
+            6,
+            outer.scrollWidth - outer.scrollLeft - outer.clientWidth + 6,
+          ) + "px";
+    };
+    outer.addEventListener("scroll", pin, { passive: true });
+    this.overlayResize = new ResizeObserver(pin);
+    this.overlayResize.observe(outer);
   }
   timelineTime(tick) {
     return (
@@ -108,12 +231,28 @@ export class SiloMap {
     for (const b of this.tabs.children)
       b.setAttribute("aria-pressed", String(+b.dataset.floor === f));
     this.tags.replaceChildren(...(this.signs.get(f) || []));
+    this.objects.replaceChildren(...(this.objectButtons.get(f)||[]));
     this.container.dataset.floor = String(f);
+  }
+  setEnvironment(environment){
+    if(!this.mapData)return;
+    const env=environment?{water:environment.water,board:environment.board}:null,key=JSON.stringify(env);
+    if(key===this.environmentKey)return;
+    this.environmentKey=key;
+    for(const floor of this.mapData.floors){
+      const result=environmentLayer(floor,this.width,this.height,env);this.layers.set(floor.floor,result.canvas);
+      const buttons=result.objects.map(o=>{
+        const b=document.createElement("button");b.type="button";b.className="map-object";b.dataset.object=o.kind;b.title=o.label;b.setAttribute("aria-label",o.label);
+        b.style.left=o.x/this.canvas.width*100+"%";b.style.top=o.y/this.canvas.height*100+"%";b.style.width=o.w/this.canvas.width*100+"%";b.style.height=o.h/this.canvas.height*100+"%";
+        b.onclick=()=>this.onInspect?.(o.kind,floor.floor);return b;
+      });this.objectButtons.set(floor.floor,buttons);
+    }
+    this.objects.replaceChildren(...(this.objectButtons.get(this.floor)||[]));this.draw();
   }
   setMap(map) {
     const key = JSON.stringify(map);
     if (key === this.mapKey) return;
-    this.mapKey = key;
+    this.mapKey = key;this.mapData=map;this.environmentKey=null;this.layers.clear();this.objectButtons.clear();
     this.frames.clear();
     this.signs.clear();
     this.tabs.replaceChildren();
@@ -264,6 +403,13 @@ export class SiloMap {
     this.walkEvents = walk;
     if (this.replay) this.syncPauses();
     this.lastEvents.clear();
+    this.duties.clear();
+    for (const e of events)
+      if (e.day === day && e.time === time && dutyLabel(e)) {
+        const person = this.people.find((p) => p.name === e.from);
+        if (person && (!e.place || e.place === person.place))
+          this.duties.set(e.from, e);
+      }
     for (const e of events)
       if (
         e.day === day &&
@@ -328,6 +474,7 @@ export class SiloMap {
       this.setFloor(follow.pose.floor);
     const g = this.g;
     g.c.drawImage(this.frames.get(this.floor), 0, 0);
+    if(this.layers.has(this.floor))g.c.drawImage(this.layers.get(this.floor),0,0);
     if (this.replay && follow) {
       const r = this.routes.get(this.selected) || [];
       for (const p of r.slice(
@@ -367,12 +514,19 @@ export class SiloMap {
           g.oval(Math.round(x), Math.round(y), 8, 3, "#edcf79");
           g.oval(Math.round(x), Math.round(y), 6, 2, "#4e604e");
         }
+        const duty =
+          !this.replay || !pose.moving ? this.duties.get(p.name) : null;
+        if (duty) {
+          g.r(x - 6, y + 1, 13, 2, "#90b981");
+          g.r(x - 7, y, 1, 2, "#90b981");
+          g.r(x + 7, y, 1, 2, "#90b981");
+        }
         personSprite(
           g,
           p.name,
           x,
           y,
-          pose.moving ? pose.phase : 0,
+          pose.moving ? pose.phase : duty ? 3 : 0,
           pose.facing,
         );
         const b = this.buttons.get(p.name);
@@ -386,6 +540,7 @@ export class SiloMap {
         }
         const e =
           onWalk.find((e) => e.from === p.name) ||
+          duty ||
           (!this.replay || !pose.moving ? this.lastEvents.get(p.name) : null);
         const key = e ? String(e.id) : "";
         if (b.dataset.event !== key) {
@@ -403,6 +558,14 @@ export class SiloMap {
                     : "file",
               ),
             );
+            if (duty && e === duty) {
+              sign.replaceChildren(
+                icon("check"),
+                document.createTextNode(dutyLabel(duty)),
+              );
+              b.title = p.name + " · " + duty.text;
+              b.setAttribute("aria-label", "跟随" + p.name + "，" + duty.text);
+            }
             b.append(sign);
           }
         }
@@ -413,17 +576,19 @@ export class SiloMap {
         (e) =>
           e.point?.floor === this.floor &&
           (e.from === this.selected || e.to === this.selected),
-      ) || onWalk.find((e) => e.point?.floor === this.floor);
+      ) ||
+      onWalk.find((e) => e.point?.floor === this.floor) ||
+      (!this.replay && this.duties.get(this.selected));
     this.caption.hidden = !spoken;
     if (spoken) {
-      this.caption.textContent =
-        spoken.time +
-        "　" +
-        spoken.from +
-        " → " +
-        spoken.to +
-        "　" +
-        spoken.text;
+      const speaker = spoken.to
+        ? spoken.from + " → " + spoken.to
+        : spoken.text.startsWith(spoken.from)
+          ? ""
+          : spoken.from;
+      this.caption.textContent = [spoken.time, speaker, spoken.text]
+        .filter(Boolean)
+        .join("　");
       this.caption.title = spoken.text;
     }
     const status = document.getElementById("route-status");

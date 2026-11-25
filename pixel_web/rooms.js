@@ -578,17 +578,10 @@ export function buildFloor(data, width, height) {
     if (s.name === "下层泵房")
       pipe(g, (a.right + 1) * TILE - 12, y + 24, 6, 48, false, p.pipe);
   }
-  // Quiet service alcoves on either side of the stairwell.
-  for (const yy of [30, 248]) {
-    turbine(g, 14 * TILE + 10, yy + 10, 12);
-    pipe(g, 13 * TILE + 3, yy + 27, 50, 5, true, p.pipe);
-    g.r(14 * TILE - 10, yy + 45, 39, 10, "#2c3831");
-    for (let i = 0; i < 9; i++)
-      g.r(14 * TILE - 8 + i * 4, yy + 46, 2, 7, "#798474");
-  }
-  landing(g, data.floor, width);
+  const commons = sharedSpace(g, data);
+  signs.push(...commons);
   for (const s of data.sites.filter((s) => s.name.endsWith("换班板"))) {
-    board(g, s.x * TILE - 2, (s.y - 1) * TILE + 4);
+    board(g, s.x * TILE, (s.y - 2) * TILE + 2);
   }
   const shade = g.c.createRadialGradient(
     canvas.width * 0.5,
@@ -752,36 +745,314 @@ function cabinetFood(g, x, y) {
   g.oval(x + 6, y + 4, 3, 2, "#b38752");
   g.r(x + 11, y + 3, 2, 6, "#c2bea0");
 }
-function landing(g, lev, width) {
-  const p = schemes[lev],
-    y = 8 * TILE;
-  for (const edge of [1, width - 2]) {
-    const x = edge * TILE;
-    for (let n = 0; n < 3; n++) {
-      g.r(x + 4, y + 9 + n * 16, 9, 6, "#334339");
-      for (let i = 0; i < 4; i++)
-        g.r(x + 5 + i * 2, y + 10 + n * 16, 1, 4, "#82917d");
+// The service mains occupy the two stair antechambers and the solid wall above
+// the corridor. At each doorway the main turns beneath a grated walking deck.
+function wallRuns(data, row) {
+  const spans = [];
+  let start = null;
+  for (let x = 1; x < data.tiles[row].length; x++) {
+    if (data.tiles[row][x] === "#" && x < data.tiles[row].length - 1) {
+      if (start === null) start = x;
+    } else if (start !== null) {
+      spans.push({ x: start * TILE, w: (x - start) * TILE });
+      start = null;
     }
   }
-  for (let x = 3 * TILE; x < (width - 2) * TILE; x += 3 * TILE) {
-    g.r(x, y + 10, 4, 2, "#ede3ac");
-    g.r(x + 1, y + 11, 2, 2, "#e2b77f");
-    lightPool(g, x, y + 20, p.light, 28);
+  return spans;
+}
+function beam(g, x, y, w, color) {
+  g.r(x, y, w, 3, "#24302d");
+  g.r(x + 1, y, w - 2, 1, color);
+}
+function bridge(g, x, y, w, h) {
+  g.r(x, y, w, h, "#445750");
+  for (let i = 1; i < w; i += 4) {
+    g.r(x + i, y + 1, 2, h - 2, "#83988a");
+    g.r(x + i, y + 1, 1, h - 2, "#bbc2a8");
   }
-  // A worn utility stencil, painted onto the concourse floor rather than floating above it.
+  g.r(x, y, w, 1, "#b4b293");
+  g.r(x, y + h - 1, w, 1, "#34473d");
+}
+function pressureVessel(g, x, y, w, h) {
+  const mid = x + w / 2,
+    rx = w / 2;
+  g.oval(mid + 2, y + h + 2, rx, 5, "#1e292675");
+  g.r(x + 1, y + 8, w - 2, h - 10, "#373e33");
+  g.oval(mid, y + h - 3, rx - 1, 5, "#3b4338");
+  g.r(x + 2, y + 6, w - 4, h - 10, "#ae7351");
+  g.oval(mid, y + h - 5, rx - 2, 5, "#906049");
+  g.oval(mid, y + 6, rx - 2, 6, "#ce956d");
+  g.oval(mid, y + 5, rx - 6, 3, "#95775d");
+  g.r(x + 3, y + 10, 3, h - 18, "#cd9970");
+  g.r(x + w - 7, y + 10, 3, h - 19, "#87563e");
+  for (const d of [12, h - 13]) {
+    g.r(x, y + d, w, 4, "#3a473c");
+    g.r(x + 1, y + d, w - 2, 1, "#b7ae93");
+    g.r(x + 2, y + d + 2, w - 4, 1, "#768273");
+  }
+  g.r(mid - 3, y - 1, 6, 4, "#999780");
+}
+function gauge(g, x, y, rad, angle) {
+  g.oval(x, y, rad + 1, rad + 1, "#2e3931");
+  g.oval(x, y, rad, rad, "#b2b3a0");
+  g.oval(x, y, rad - 2, rad - 2, "#d9cba7");
+  for (let i = 0; i < 6; i++) {
+    const a = 2.6 + i * 0.75;
+    g.r(
+      x + Math.round(Math.cos(a) * (rad - 3)),
+      y + Math.round(Math.sin(a) * (rad - 3)),
+      1,
+      1,
+      "#685f49",
+    );
+  }
+  g.line(
+    x,
+    y,
+    x + Math.cos(angle) * (rad - 3),
+    y + Math.sin(angle) * (rad - 3),
+    "#a95436",
+  );
+  g.r(x, y, 2, 1, "#6c6c53");
+}
+function mechanicalMain(g, runs) {
+  const yy = 7 * TILE;
+  for (const { x, w } of runs) {
+    pipe(g, x, yy + 4, w, 8, true, "#bc7954");
+    g.r(x, yy + 6, w, 1, "#cc9369");
+    if (w >= 49) {
+      const mid = x + Math.floor(w / 2);
+      g.r(mid - 2, yy + 4, 4, 9, "#53594b");
+      wheel(g, mid, yy + 2, 5);
+    }
+  }
+  for (const y of [24]) {
+    const x = 13 * TILE + 3;
+    pipe(g, x, y + 54, 52, 7, true, "#a96e4b");
+    g.r(x + 1, y + 59, 3, 14, "#705b46");
+    pressureVessel(g, x + 4, y + 4, 20, 43);
+    pressureVessel(g, x + 28, y + 2, 20, 44);
+    pipe(g, x + 10, y + 43, 5, 14, false, "#ad7953");
+    pipe(g, x + 35, y + 44, 5, 13, false, "#ad7953");
+    gauge(g, x + 14, y + 24, 5, -1);
+    gauge(g, x + 38, y + 22, 5, -1.8);
+    wheel(g, x + 25, y + 57, 6);
+    hazard(g, x + 1, y + 74, 49);
+    lightPool(g, x + 25, y + 32, "#ffb576", 44);
+  }
+  const lower = 13 * TILE + 2;
+  block(g, lower, 245, 54, 51, "#867662", "#454b3f");
+  pipe(g, lower + 3, 251, 48, 7, true, "#af7754");
+  for (let j = 0; j < 3; j++) {
+    gauge(g, lower + 10 + j * 17, 269, 7, -1.9 + j * 0.7);
+    g.r(lower + 7 + j * 17, 283, 5, 3, j % 2 ? "#d4b378" : "#adbe8b");
+  }
+  pipe(g, lower + 9, 297, 6, 22, false, "#a77a56");
+  pipe(g, lower + 40, 297, 6, 22, false, "#a77a56");
+  hazard(g, lower + 1, 324, 51);
+  for (let x = 41; x < 530; x += 80) {
+    g.r(x, 10 * TILE + 11, 30, 4, "#414a3e");
+    for (let i = 2; i < 30; i += 5)
+      g.line(x + i, 10 * TILE + 14, x + i + 3, 10 * TILE + 11, "#b69b63");
+  }
+}
+function current(g, x, y, w, h, rng) {
+  g.r(x, y, w, h, "#295b5c");
+  g.r(x, y + 1, w, 2, "#537f73");
+  for (let i = 0; i < w / 4; i++) {
+    const xx = x + Math.floor(rng() * (w - 5)),
+      yy = y + 3 + Math.floor(rng() * Math.max(1, h - 6));
+    g.r(xx, yy, 2 + Math.floor(rng() * 5), 1, i % 3 ? "#6f9c88" : "#a0b49b");
+  }
+}
+function farmMain(g, runs) {
+  const rng = random(521);
+  const yy = 7 * TILE;
+  for (const { x, w } of runs) {
+    g.r(x, yy + 1, w, 17, "#465648");
+    g.r(x, yy + 1, w, 2, "#a5ad8a");
+    current(g, x, yy + 3, w, 11, rng);
+    g.r(x, yy + 14, w, 2, "#8a977b");
+    g.r(x, yy + 17, w, 2, "#36463a");
+  }
+  for (const x of [3, 8, 14, 18, 24]) bridge(g, x * TILE, yy + 1, 20, 16);
+  for (const y of [25]) {
+    const x = 13 * TILE + 3;
+    block(g, x, y, 52, 66, "#84947b", "#45594a");
+    for (let j = 0; j < 2; j++) {
+      let cx = x + 4 + j * 23;
+      current(g, cx, y + 4, 21, 53, rng);
+      for (let k = 0; k < 8; k++) {
+        const px = cx + 3 + ((k * 7) % 18),
+          py = y + 6 + ((k * 11) % 43);
+        g.r(px, py, 4, 2, "#6c9363");
+        g.r(px + 1, py - 1, 2, 1, "#aac092");
+      }
+    }
+    bridge(g, x + 1, y + 30, 50, 7);
+    pipe(g, x + 3, y + 60, 46, 4, true, "#8da18b");
+    wheel(g, x + 41, y + 58, 5);
+    pots(g, x + 3, y + 76, 44, 0);
+    lightPool(g, x + 22, y + 38, "#c8ffbb", 49);
+  }
+  const l = 13 * TILE + 3;
+  block(g, l, 248, 52, 62, "#7d937a", "#465547");
+  for (let j = 0; j < 3; j++) {
+    const y = 252 + j * 18;
+    current(g, l + 3, y, 46, 13, rng);
+    pots(g, l + 5, y + 4, 40, j === 1 ? 1 : 0);
+  }
+  canal(g, l + 1, 315, 50);
+}
+function capsule(g, x, y, vertical) {
+  const w = vertical ? 4 : 8,
+    h = vertical ? 8 : 4;
+  g.r(x, y, w, h, "#605747");
+  g.r(x + 1, y + 1, w - 2, h - 2, "#d9b87c");
+  g.r(x + 1, y + 1, w - 2, 1, "#f1dca4");
+  g.r(
+    x + (vertical ? 0 : 2),
+    y + (vertical ? 2 : 0),
+    vertical ? w : 1,
+    vertical ? 1 : h,
+    "#876f55",
+  );
+}
+function pneumaticMain(g, runs) {
+  const yy = 7 * TILE;
+  for (const { x, w } of runs) {
+    for (const dy of [2, 10]) {
+      g.r(x, yy + dy, w, 6, "#253e41");
+      g.r(x, yy + dy + 1, w, 3, "#719a9c");
+      g.r(x, yy + dy + 1, w, 1, "#b5c9b2");
+      for (let i = 4; i < w; i += 24) {
+        g.r(x + i, yy + dy - 1, 3, 8, "#526867");
+        g.r(x + i, yy + dy, 1, 6, "#afbab0");
+      }
+    }
+    if (w > 50) capsule(g, x + w - 14, yy + 10, false);
+  }
+  for (const y of [23]) {
+    const x = 13 * TILE + 3;
+    block(g, x, y, 52, 67, "#526764", "#354b49");
+    for (let j = 0; j < 3; j++) {
+      const px = x + 4 + j * 15;
+      g.r(px, y + 3, 12, 48, "#2c4242");
+      g.r(px + 2, y + 5, 8, 40, "#729698");
+      g.r(px + 3, y + 6, 5, 39, "#4e7e83");
+      g.r(px + 3, y + 6, 1, 39, "#b1c2b7");
+      capsule(g, px + 5, y + 9 + j * 9, true);
+      g.r(px, y + 3, 12, 3, "#899c90");
+      g.r(px, y + 44, 12, 5, "#88978b");
+      g.r(px + 2, y + 51, 8, 6, "#a2b0a0");
+      g.r(px + 4, y + 53, 4, 2, "#46584d");
+      g.r(px + 4, y + 60, 4, 2, j === 2 ? "#ecc38b" : "#acc6a3");
+    }
+    bookcase(g, x + 1, y + 74, 49);
+    lightPool(g, x + 25, y + 24, "#a7e7eb", 45);
+  }
+  const l = 13 * TILE + 3;
+  block(g, l, 249, 52, 56, "#67776c", "#4b574d");
+  for (let j = 0; j < 4; j++)
+    for (let i = 0; i < 4; i++) {
+      const x = l + 3 + i * 12,
+        y = 252 + j * 12;
+      g.r(x, y, 10, 9, "#334842");
+      g.r(x + 1, y + 1, 8, 6, "#879388");
+      g.r(x + 3, y + 3, 4, 2, "#d0bc92");
+    }
+  desk(g, l + 2, 313, 48);
+  paper(g, l + 23, 316);
+}
+function sharedSpace(g, data) {
+  const lev = data.floor,
+    runs = wallRuns(data, 7);
+  const p = schemes[lev];
+  [null, mechanicalMain, farmMain, pneumaticMain][lev](g, runs);
+  // The gangway stays clear across all floors; tramlines and drainage remain flush with the deck.
+  for (let x = 26; x < 535; x += 20) {
+    beam(
+      g,
+      x,
+      10 * TILE + 16,
+      15,
+      lev === 1 ? "#978a6b" : lev === 2 ? "#90a78d" : "#7ca2a0",
+    );
+    if (x % 40 === 26) lightPool(g, x, 8 * TILE + 11, p.light, 24);
+  }
+  for (const [x, y] of [
+    [20, 8 * TILE + 8],
+    [532, 8 * TILE + 8],
+  ])
+    for (let j = 0; j < 3; j++) {
+      g.r(x, y + j * 13, 7, 7, "#36473a");
+      for (let i = 0; i < 3; i++)
+        g.r(x + 1 + i * 2, y + 1 + j * 13, 1, 4, "#97a28a");
+    }
   const c = g.c;
   c.save();
   c.font = "bold 20px monospace";
   c.fillStyle = "#c6cdb53c";
-  c.fillText("0" + lev, 35, y + 35);
-  c.font = "bold 7px monospace";
-  c.fillStyle = "#c6cdb55c";
-  c.fillText(["", "PUMP", "GROW", "DATA"][lev], 37, y + 44);
+  c.fillText("0" + lev, 36, 8 * TILE + 35);
   c.restore();
-  for (let x of [6, 20]) {
-    const xx = x * TILE,
-      yy = y + 30;
-    g.line(xx, yy, xx + 4, yy - 3, "#c4c9a85c", 2);
-    g.line(xx, yy, xx + 4, yy + 3, "#c4c9a85c", 2);
+  return [
+    {
+      name: ["", "蓄压管廊", "灌溉明渠", "气动邮站"][lev],
+      text: ["", "蓄压管廊", "灌溉明渠", "气动邮站"][lev],
+      x: 14.5 * TILE,
+      y: 6 * TILE + 11,
+    },
+  ];
+}
+// A gauge and a wetted reservoir wall share the observable six-step reading.
+export function paintReservoir(g,level) {
+  const x=13*TILE+3,y=25;
+  block(g,x,y,52,66,'#899e8b','#44594b');
+  const innerX=x+4,innerY=y+4,w=35,h=54;
+  g.r(innerX,innerY,w,h,'#333c35');
+  g.r(innerX+1,innerY+1,w-2,h-2,'#7e7764');
+  for(let j=0;j<6;j++){
+    const yy=innerY+2+j*9;
+    g.r(innerX+2,yy,w-4,1,'#a59d83');g.r(innerX+2,yy+1,w-4,1,'#6c6b59');
+    for(let i=0;i<3;i++)g.r(innerX+4+(i*9+j*3)%26,yy+4,2,1,'#a09678');
   }
+  const fill=level*9,waterY=innerY+h-fill;
+  if(fill){
+    g.r(innerX+1,waterY,w-2,fill,'#35686a');g.r(innerX+3,waterY+1,w-6,Math.max(1,fill-2),'#48847e');g.r(innerX+1,waterY,w-2,2,'#b6ddd1');
+    for(let j=4;j<fill-1;j+=6){const xx=innerX+3+(j*5)%17;g.r(xx,waterY+j,8,1,'#83b3a4');g.r(xx+9,waterY+j-1,3,1,'#9dbdac')}
+  } else {g.line(innerX+7,innerY+44,innerX+15,innerY+47,'#554e41');g.line(innerX+15,innerY+47,innerX+11,innerY+50,'#554e41')}
+  const meterX=x+41;g.r(meterX-1,innerY,8,h,'#253b36');
+  for(let j=0;j<6;j++){const yy=innerY+2+(5-j)*9;g.r(meterX,yy,5,6,j<level?'#e4db9e':'#6d7468');if(j>=level)g.r(meterX+1,yy+1,3,4,'#27372f');g.r(meterX-3,yy+2,2,1,'#ded2a6')}
+  pipe(g,x+3,y+60,47,4,true,'#8da18b');wheel(g,x+42,y+58,4);
+}
+function bulletin(g,stage,x,y) {
+  g.r(x+5,y+12,4,25,"#454d3f");g.r(x+34,y+12,4,25,"#454d3f");g.r(x+5,y+12,1,24,"#a69a7a");g.r(x+34,y+12,1,24,"#a69a7a");
+  // Pinned memo, long petition, sealed resolution and handed-over keys have
+  // distinct silhouettes and line patterns even on a monochrome display.
+  const w=43,h=stage==='routine'?17:25;
+  block(g,x,y,w,h,'#8c7858','#554d3c','#28372d','#c2b394');
+  g.r(x+3,y+3,w-6,h-7,'#706347');
+  if(stage==='routine'){paper(g,x+6,y+4);paper(g,x+18,y+5);g.r(x+31,y+5,5,3,'#a59870')}
+  else if(stage==='petition'){
+    g.r(x+9,y+2,25,25,'#aea081');g.r(x+8,y+1,25,24,'#dfd0a9');g.r(x+17,y+1,5,2,'#4c5948');
+    g.r(x+12,y+6,16,2,'#686952');g.r(x+12,y+10,13,1,'#918c71');
+    for(let j=0;j<3;j++)for(let i=0;i<2;i++){const px=x+12+i*9,py=y+13+j*3;g.line(px,py+1,px+2,py-1,'#77624b');g.r(px+2,py,3+i,1,'#77624b')}
+  } else {
+    for(let i=0;i<2;i++){const px=x+4+i*19;g.r(px+1,y+3,16,21,'#9e8b69');g.r(px,y+2,16,20,'#dbcfac');g.r(px+6,y+2,4,2,'#50604e');for(let j=0;j<3;j++)g.r(px+3,y+6+j*3,10-j,1,'#77785f')}
+    g.r(x+29,y+14,7,6,'#9a5948');g.r(x+30,y+15,5,4,'#d7b595');g.r(x+32,y+15,1,4,'#995b49');
+    if(stage==='takeover'){for(let i=0;i<2;i++){const kx=x+9+i*16;g.r(kx-4,y-4,8,8,'#34463c');g.r(kx-3,y-3,6,6,'#e3c071');g.r(kx-1,y-1,2,2,'#4b5446');g.r(kx-1,y+3,3,11,'#e5c87f');g.r(kx+1,y+10,4,2,'#daba6f')}}
+  }
+}
+export function environmentLayer(data,width,height,env){
+  const canvas=document.createElement('canvas');canvas.width=width*TILE;canvas.height=height*TILE;const g=painter(canvas),objects=[];
+  if(!env)return {canvas,objects};
+  if(data.floor===2&&Number.isInteger(env.water)&&env.water>=0&&env.water<=6){paintReservoir(g,env.water);objects.push({kind:'water',x:13*TILE+3,y:25,w:52,h:66,label:'查看明渠水尺，'+env.water+' / 6 格'})}
+  const site=data.sites.find(s=>s.name.endsWith('换班板'));
+  if(site&&['routine','petition','resolution','takeover'].includes(env.board)){
+    const x=site.x*TILE-1,y=(site.y-2)*TILE+2;
+    bulletin(g,env.board,x,y);
+    const label={routine:'本层换班板',petition:'公开联名申诉',resolution:'公开接管决议',takeover:'接管交班记录'}[env.board];
+    objects.push({kind:'board',x,y:y-3,w:43,h:30,label:'查看'+label});
+  }
+  return {canvas,objects};
 }

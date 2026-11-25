@@ -1,4 +1,6 @@
 """居民在路上用自己的见闻相约，约定到点后才能成为履职记录。"""
+import re
+
 from memory import shorten
 from world import ROSTER
 
@@ -10,6 +12,22 @@ WISHES = {
     'bench': ('想自己会修一盏下班路上用的灯', '下层工具间', '拆灯罩、换灯芯，试亮了手灯', '去工具间把旧手灯修好'),
 }
 ON_DUTY = ('领钥匙', '加班', '替岗', '清渠')
+DIARY_TAGS = {
+    'sent:missed',
+    'missed',
+    'waited',
+    'cover',
+    'paid',
+    'broken',
+    'reliable',
+    'received_key',
+    'sent:failed_cover',
+    'failed_cover',
+    'overtime',
+    'kept_word',
+    'entrusted',
+    'missed_copy',
+}
 GRIEVANCES = {'overtime': 2, 'broken': 3, 'paid': -3, 'reliable': -1}
 public_topics = {'dry', 'notice', 'worked', 'refusal', 'overtime', 'broken'}
 
@@ -23,6 +41,8 @@ def initialize(name, p):
     p.setdefault('last_invited', 0)
     p.setdefault('plan', None)
     p.setdefault('contacts', {})
+    if 'diary' not in p:
+        p['diary'] = [dict(m) for m in p['memory'] if m['tag'] in DIARY_TAGS][-50:]
     if 'grievance' not in p:
         p['grievance'] = 0
         for m in p['memory']:
@@ -43,7 +63,9 @@ def departure_views(people):
         views[n] = {
             k: p[k] for k in ('wish', 'wish_progress', 'debt', 'energy', 'concern', 'grievance', 'priority')
         }
-        views[n].update(trust=p['trust'].copy(), topic=recent[-1] if recent else None)
+        views[n].update(
+            trust=p['trust'].copy(), committed=bool(p['plan']), topic=recent[-1] if recent else None
+        )
     return views
 
 
@@ -78,7 +100,7 @@ def speak_on_walk(game, pair, views, moment, tick, point, map_data):
         and not any(r['requester'] == first and r['due'] >= game.day for r in game.data['relief'])
     )
     if not asks_relief:
-        if any(people[n]['plan'] for n in pair) or a['wish_progress'] > 0:
+        if any(views[n]['committed'] or people[n]['plan'] for n in pair) or a['wish_progress'] > 0:
             return False
         last = people[first]['last_invited']
         if (last and game.day - last < 3) or game.day == 10:
@@ -168,7 +190,7 @@ def keep_evening_plans(game, busy):
                 continue
             came.append(who)
             game._move(who, wish[1], f'赴路上定下的约，到{wish[1]}等人')
-            proof = game._action(who, f"按路上的约定到了{wish[1]}，等{plan['other'] if who == n else n}一起开工。", 'arrived')
+            proof = game._action(who, f"按路上的约定到了{wish[1]}，等{plan['other'] if who == n else n}来碰面。", 'arrived')
             proof.update(socialAction='arrived', because=plan['because'])
         if len(came) == 2:
             proof = game._action(pair[0], f'{pair[1]}也到了，两人{wish[2]}。', 'reliable')
@@ -247,7 +269,8 @@ def settle_relief(game):
         elif game.data['resolution'] and helper in game.data['resolution']['roster'].values():
             reason = '我接了联席班的钥匙'
         if reason:
-            msg = game._letter(helper, n, f'昨晚答应的替班没落地：{reason}。', 'failed_cover')
+            ack = game.data['log'][int(request['reply'][1:]) - 1]
+            msg = game._letter(helper, n, f"我在第{ack['day']}天{ack['time']}答应的替班没落地：{reason}。", 'failed_cover')
             msg['because'] = request['reply']
             request['status'] = 'failed'
             continue
@@ -255,3 +278,163 @@ def settle_relief(game):
         proof.update(socialAction='covered', because=request['reply'], forResident=n)
         game._letter(helper, '市长', f'在{ROSTER[n]["地点"]}我已替{n}签收晚班，今天的轮休可以从欠账中勾掉。', 'cover_report')
         request['status'] = 'done'
+
+
+def received_letter(name, person, question, day):
+    senders = [n for n in (*ROSTER, '市长') if n != name and n in question]
+    if not senders or not re.search(r'收[过到]|来信|寄给|写给|写的|发.*信', question):
+        return None
+    due = day - 1 if '昨天' in question or '昨晚' in question else day if re.search(r'今[天早午晚]', question) else None
+    topics = (
+        (r'饭|赴宴|豆荚|食堂', ('饭', '食堂', '豆荚')),
+        (r'替班|代班|顶班', ('替', '代班', '顶一班')),
+        (r'副本|原单', ('副本', '原单')),
+        (r'灌溉|水渠|水表', ('灌溉', '水渠', '水表', '水位')),
+        (r'轮休|补休', ('轮休', '补休', '欠休')),
+    )
+    cues = [keys for match, keys in topics if re.search(match, question)]
+    matches = []
+    for m in person['memory']:
+        if due is not None and m['day'] != due:
+            continue
+        sender = next((n for n in senders if m['text'].startswith(n + '写来：')), None)
+        if not sender:
+            continue
+        body = m['text'].split('写来：', 1)[1]
+        if cues and not any(word in body for keys in cues for word in keys):
+            continue
+        matches.append((sender, m, body))
+    if not matches:
+        return f"我自己的收件记录里没有找到{'、'.join(senders)}写的这封信。我不知道原话。", None
+    if len(matches) > 1:
+        return f"我这儿有{len(matches)}封符合你所说的来信。你问的是哪一天、哪件事？", None
+    sender, m, body = matches[0]
+    return f"第{m['day']}天，{sender}写给我（{name}）：“{shorten(body,220)}”", m['source']
+
+
+def personal_answer(name, p, text, day, hour):
+    """定点事实问题使用写信者自己的记录。返回可点击回查的世界事件ID。"""
+    mail = received_letter(name, p, text, day)
+    if mail is not None:
+        return mail
+    history = p['diary']
+    if re.search(r'守信|信得过|能不能信|靠不靠谱|靠得住|原单.*给', text):
+        named = [n for n in ROSTER if n in text and n != name]
+        evidence = [
+            m
+            for m in history
+            if m['tag'] in ('kept_word', 'missed_copy', 'paid', 'reliable')
+            and (not named or any(n in m['text'] for n in named))
+        ]
+        if evidence:
+            m = evidence[-1]
+            return f"我只能说自己见过的。第{m['day']}天，{m['text']}", m['source']
+        return '我还没有记下自己见过的履约经过，不能替人作证。', None
+    if re.search(r'爽约|失约|没(?:去|来|赴约)|没能赴约|没赶上|放鸽子', text):
+        due = day - 1 if '昨天' in text else None
+        notes = [m for m in history if due is None or m['day'] == due]
+        sent = [
+            m
+            for m in notes
+            if m['tag'] in ('sent:missed', 'sent:failed_cover') and any(w in m['text'] for w in ('赶不过去', '没落地'))
+        ]
+        if sent:
+            m = sent[-1]
+            return f"第{m['day']}天，{m['text']}。".replace('。。', '。'), m['source']
+        waited = [m for m in notes if m['tag'] == 'waited']
+        if waited:
+            m = waited[-1]
+            return f"按我的当晚记录，我到了：{m['text']}", m['source']
+        return '我没有记下那次爽约的经过，没法跟你说原因。', None
+    if re.search(r'打算|接下来|下一步|有什么约|有什么安排|和谁有约|想做什么|最想|最在意|心愿', text):
+        plan = p['plan']
+        if plan:
+            purpose, dest, _, _ = WISHES[plan['purpose']]
+            intro = f"我{purpose}，" if plan['purpose'] == p['wish'] else ''
+            return f"{intro}已和{plan['other']}约好第{plan['due']}天20时在{dest}碰面。", plan['because']
+        signed = [m for m in p['memory'] if m['tag'] == 'sent:volunteer' and f'第{day}天晚班' in m['text']]
+        if signed and hour < 18:
+            m = signed[-1]
+            return m['text'], m['source']
+        if p['shift'] in ON_DUTY and hour >= 18:
+            notes = [
+                m for m in history if m['day'] == day and m['tag'] in ('cover', 'received_key', 'overtime')
+            ]
+            m = notes[-1] if notes else None
+            return f"我还要在{p['place']}值这班。我{WISHES[p['wish']][0]}，得等下班。", m['source'] if m else None
+        nextwish = '已经和人做过一回了，还没另约下一次。' if p['wish_progress'] else '还没跟人定下时间。'
+        return f"我是{ROSTER[name]['岗位']}。我{WISHES[p['wish']][0]}，{nextwish}", None
+    if re.search(r'谁替|谁帮|哪位.*替|上次.*补休|上次.*代班|最近.*帮', text):
+        relevant = [m for m in history if m['tag'] in ('cover', 'paid')]
+        if relevant:
+            m = relevant[-1]
+            return f"第{m['day']}天交班时，我记下了这条：{m['text']}", m['source']
+        return '我的交班记录里还没有实际替过这班的人。', None
+    return None
+
+
+def trust_custody(person, courier):
+    """工作侧重与担忧决定托付原始单据所需的信任；履约经验通过同一份关系记录生效。"""
+    threshold = 48 + person['concern'] // 12
+    if '书面' in person['priority']:
+        threshold += 4
+    elif '核对' in person['priority']:
+        threshold += 2
+    elif '轮休' in person['priority']:
+        threshold -= 3
+    return person['trust'].get(courier, 48) >= threshold
+
+
+def water_receipt(game, witnesses, reading):
+    active = game.data['custody']
+    if active is None:
+        # 正常读数由当班人自己报告；只在红线或观察员在场的数据交接班才讨论原件去向。
+        if len(witnesses) < 3 and game.data['water'] > 2:
+            return
+        keeper, courier = sorted(witnesses, key=lambda n: game._roll(n, '轮抄'))[:2]
+        k = game.people[keeper]
+        src = game._recent(keeper, 'dry' if game.data['water'] <= 2 else 'water', 1)[-1]['source']
+        active = {'keeper': keeper, 'courier': courier, 'day': game.day, 'reading': reading, 'source': src}
+        game.data['custody'] = active
+        if not trust_custody(k, courier):
+            response = game._talk(keeper, courier, '这张原单我先留着。你抄一张，明天下午拿回渠口给我对两栏，我再托你送原件。', 'trial')
+            proof = game._action(courier, '当面抄下水量和进水数，答应明天带副本来校。', 'copied')
+            active.update(status='trial', due=game.day + 1, promise=proof['id'], refusal=response['id'])
+            return
+    elif active['status'] != 'trial' or game.day < active['due']:
+        return
+
+    keeper, courier = active['keeper'], active['courier']
+    p = game.people[keeper]
+    if active.get('status') == 'trial':
+        if keeper not in witnesses or courier not in witnesses:
+            active['status'] = 'missed'
+            if keeper in witnesses:
+                game._action(keeper, f'等到巡水结束也没见{courier}带副本来，原单仍在自己手里。', 'missed_copy')
+            if courier in witnesses:
+                game._action(courier, f'带副本回渠口，{keeper}不在场，没能当面核对。', 'missed_copy')
+            return
+        proof = game._talk(courier, keeper, f'昨天说好拿回来的副本在这儿。请照你的原件核：{active["reading"]}', 'copy_returned')
+        game._remember(keeper, 'kept_word', f'{courier}依约带回副本，我亲自对过两栏。', proof['id'])
+        p['trust'][courier] = min(100, p['trust'].get(courier, 48) + 9)
+        active['proof'] = proof['id']
+        if not trust_custody(p, courier):
+            active['status'] = 'retained'
+            game._action(keeper, '在副本上勾过两栏，原件仍锁回自己的柜子。', 'retained')
+            return
+    reason = '昨天那份副本你亲手拿回来了。' if 'proof' in active else '这班我信得过你。'
+    e = game._talk(keeper, courier, reason + '把这张巡水原单交给市长，回信时说一声。', 'entrusted')
+    e.update(socialAction='entrusted', because=active.get('proof', active['source']))
+    active.update(status='entrusted', delegate=e['id'])
+
+
+def post_water_receipt(game):
+    record = game.data['custody']
+    if record and record['status'] == 'entrusted':
+        n = record['courier']
+        e = game._letter(
+            n, '市长', f"受{record['keeper']}所托，交第{record['day']}天的巡水原单：{record['reading']}", 'original'
+        )
+        e.update(socialAction='original_delivered', because=record['delegate'])
+        game._letter(n, record['keeper'], '原单已送到市长的收件筐，你可以在存根上打勾了。', 'receipt')
+        record.update(status='delivered', delivered=e['id'])

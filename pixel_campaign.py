@@ -6,6 +6,8 @@ import re
 from pixel_space import arrive, layout, route, encounters
 from pixel_society import (
     ON_DUTY,
+    DIARY_TAGS,
+    personal_answer,
     initialize,
     remember_feeling,
     departure_views,
@@ -13,6 +15,8 @@ from pixel_society import (
     keep_evening_plans,
     pass_relief_letters,
     settle_relief,
+    water_receipt,
+    post_water_receipt,
 )
 from memory import recall, shorten
 from term import names
@@ -87,6 +91,8 @@ class Campaign:
             'people': {},
             'log': [],
             'water': 4,
+            'damage': None,
+            'custody': None,
             'backlog': 0,
             'spares': 0,
             'wilted': 0,
@@ -124,16 +130,36 @@ class Campaign:
                 'heard': [],
             }
         self._initialize_residents()
+        if seed % 8 == 7:
+            self._open_damaged_shift()
         self._morning()
 
     @property
     def people(self):
         return self.data['people']
 
+    def _open_damaged_shift(self):
+        d = self.data
+        d.update(water=1, backlog=4, damage={'active': True})
+        overnight = sorted(LOAN, key=lambda n: self._roll(n, '昨夜抢修'))[:3]
+        damage_text = f"昨夜爆管，蓄水只剩1/6格，四件旧工单未修。{names(overnight)}各欠休一班。14时巡水，16时议班。"
+        self._post('夜班交接台', damage_text, 'damage')
+        self._letter('陈冬', MAYOR, damage_text + '若水渠连续见底，两层工人可能要求自行调泵。可先派替班员清渠。')
+        for n in overnight:
+            p = self.people[n]
+            p['debt'] = 1
+            p['energy'] -= 12
+            e = self._letter('夜班交接台', n, '昨夜爆管你多留了一班。你的欠休簿已签一班，待实际替岗后销账。', 'damage')
+            self._remember(n, 'overtime', '我昨夜抢修爆管，欠休一班。', e['id'])
+
     def _initialize_residents(self):
         occupied = []
         for n, p in self.people.items():
             initialize(n, p)
+            if 'activityNode' not in p:
+                p['activityNode'] = [self.day, self.hour]
+                if self.hour > 12 and ('午饭' in p['activity'] or '吃自带的饭' in p['activity']):
+                    p['activity'] = self._idle_activity(n)
             if not p.get('route'):
                 p['route'] = [arrive(n, p['place'], occupied)]
             occupied.append(p['route'][-1])
@@ -167,7 +193,12 @@ class Campaign:
 
     def _remember(self, name, tag, text, source):
         remember_feeling(self.people[name], tag)
-        self.people[name]['memory'].append({'day': self.day, 'tag': tag, 'text': text, 'source': source})
+        note = {'day': self.day, 'tag': tag, 'text': text, 'source': source}
+        p = self.people[name]
+        p['memory'].append(note)
+        if tag in DIARY_TAGS:
+            p['diary'].append(note.copy())
+            del p['diary'][:-50]
 
     def _letter(self, sender, target, text, tag='letter'):
         e = self._event('letter', sender, target, text)
@@ -198,7 +229,21 @@ class Campaign:
             occupied = [other['route'][-1] for n, other in self.people.items() if n != name]
             destination = arrive(name, place, occupied)
             p['route'].extend(route(p['route'][-1], destination)[1:])
-        p.update(place=place, activity=activity)
+        p.update(place=place, activity=activity, activityNode=[self.day, self.hour])
+
+    def _idle_activity(self, name):
+        p = self.people[name]
+        if p['shift'] == '补休':
+            return '本班已有人接替，正在补休'
+        if p['shift'] in ON_DUTY:
+            return f"继续值守{p['place']}"
+        if p['place'] == ROSTER[name]['地点']:
+            return f"照看{ROSTER[name]['岗位']}的本岗"
+        if p['place'] in BOARDS.values():
+            return '在换班板旁歇脚'
+        if p['place'] == '下层检修台':
+            return '留在检修台照看拆下的零件'
+        return f"在{p['place']}歇一会儿"
 
     def _action(self, name, text, tag=None):
         p = self.people[name]
@@ -218,6 +263,8 @@ class Campaign:
             if key in p['heard']:
                 continue
             e = self.data['log'][int(key[1:]) - 1]
+            if e.get('postedAt') and e['postedAt'] != p['place']:
+                continue
             if self.day - e['day'] > 1:
                 continue
             p['heard'].append(key)
@@ -340,7 +387,10 @@ class Campaign:
                 f"欠我{p['debt']}班轮休，精力{p['energy']}。",
                 *recall([m['text'] for m in p['memory']], text),
             ]
-            if p['debt']:
+            grounded = personal_answer(n, p, text, self.day, self.hour)
+            if grounded is not None:
+                answer = grounded[0]
+            elif p['debt']:
                 answer = f"我收到你的信了。账上还欠我{p['debt']}班轮休，能把替我的人写进班表吗？"
             elif p['assignment']:
                 answer = '我读过给我的借调单了。交班时请看点名簿，我现在还在' + p['place'] + '。'
@@ -348,8 +398,8 @@ class Campaign:
                 answer = '我亲眼看见水位落到红线。请派人来清水渠的滤网。'
             else:
                 answer = f"你写的“{shorten(text, 32)}”我收到了。我在{p['place']}，正{p['activity']}。"
-            origin = '本地规则'
-            if self.responder:
+            origin = '本人记录' if grounded is not None else '本地规则'
+            if self.responder and grounded is None:
                 try:
                     result = self.responder(n, text, context)
                 except Exception:
@@ -358,7 +408,10 @@ class Campaign:
                 if isinstance(result, str) and result.strip():
                     answer, origin = result.strip()[:2000], '本机模型'
             self.data['reply_backend'] = origin
-            self._letter(n, MAYOR, answer)['backend'] = origin
+            letter = self._letter(n, MAYOR, answer)
+            letter['backend'] = origin
+            if grounded and grounded[1]:
+                letter['because'] = grounded[1]
 
     def _loan_attends(self, name):
         p = self.people[name]
@@ -469,6 +522,24 @@ class Campaign:
         if tag == 'dry' and '林禾' not in witnesses:
             self._letter('晚班领班', '林禾', reading, tag)
 
+        water_receipt(self, witnesses, reading)
+        if d['damage'] and d['damage']['active']:
+            if d['water'] == 0:
+                for n in (*witnesses, '陈冬'):
+                    self._remember(n, 'outage', '今天14时巡水记录为零，苗床断水。', self._recent(n, 'dry')[-1]['source'])
+            self._check_emergency_water()
+
+    def _check_emergency_water(self):
+        d = self.data
+        if not d['damage'] or not d['damage']['active'] or d['water'] < 2:
+            return
+        reading = f"爆管后的应急旁通已恢复，今日实测{d['water']}格。改回常规巡水。"
+        self._post('水渠巡检台', reading, 'repair')
+        d['damage']['active'] = False
+        if d['resolution'] and d['resolution'].get('cause') == 'outage':
+            for n in d['resolution']['roster'].values():
+                self._letter('水渠巡检台', n, reading + '这是交钥匙前复测的读数。', 'restored_water')
+
     def _case_for_meeting(self, name):
         p = self.people[name]
         if p['debt'] >= 2:
@@ -480,9 +551,11 @@ class Campaign:
         return ''
 
     def _meeting(self):
+        post_water_receipt(self)
         d = self.data
         petition = d['petition']
         signatures = []
+        failures = []
         for n, p in self.people.items():
             case = self._case_for_meeting(n)
             if case:
@@ -493,9 +566,18 @@ class Campaign:
             if case and p['place'] == COUNCIL:
                 # 只按此人亲自收过或在换班板读到的调度单判断是否仍在续借。
                 loan = p['observed_loan']
-                if loan and loan['mode'] == 'extend' and self.day <= loan['end']:
+                repeated_outage = (
+                    d['damage']
+                    and d['damage']['active']
+                    and self._recent(n, 'outage', 1)
+                    and any(m['tag'] == 'damage' for m in p['memory'])
+                )
+                if repeated_outage:
+                    failures.append(n)
+                if repeated_outage or (loan and loan['mode'] == 'extend' and self.day <= loan['end']):
                     signatures.append(n)
-                    self._action(n, case + '我把名字签在换班板的申诉页上。', 'signed')
+                    complaint = '昨夜爆管，今天巡水还是零格。' if repeated_outage else case
+                    self._action(n, complaint + '我把名字签在换班板的申诉页上。', 'signed')
         depts = {ROSTER[n]['部门'] for n in signatures}
         if len(signatures) < 3 or len(depts) < 2:
             if petition and not d['resolution'] and self.day > petition['day']:
@@ -503,9 +585,16 @@ class Campaign:
                 d['petition'] = None
             return
         if not petition:
-            d['petition'] = {'day': self.day, 'signers': signatures}
-            self._post(names(signatures), '联名限期申诉：明晚交班前请停止续借或派人还休。若仍按三班续借，明天下午我们再开会，另排泵房和水渠。', 'petition')
-            self._letter(signatures[0], MAYOR, '换班板有跨层联名。现在仍按市政班表走。请在明日会议前改回一班、安排补休或保住水渠。')
+            cause = 'outage' if len({ROSTER[n]['部门'] for n in failures}) >= 2 else 'loan'
+            d['petition'] = {'day': self.day, 'signers': signatures, 'cause': cause}
+            if cause == 'outage':
+                request = '爆管以来尾渠仍然见底。明天下午巡水前请派人清渠；若还没水，我们会提议另排泵房和水渠。'
+                remedy = '请在明天14时巡水前签清渠支援单。今天18时仍按市政的班表交钥匙。'
+            else:
+                request = '明晚交班前请停止续借或派人还休。若仍按三班续借，明天下午我们再开会，另排泵房和水渠。'
+                remedy = '现在仍按市政班表走。请在明日会议前改回一班、安排补休或保住水渠。'
+            self._post(names(signatures), '联名限期申诉：' + request, 'petition')
+            self._letter(signatures[0], MAYOR, '换班板有跨层联名。' + remedy)
             return
         if self.day <= petition['day'] or d['resolution']:
             return
@@ -535,7 +624,13 @@ class Campaign:
             + '。钥匙在18时交接。'
         )
         e = self._post(names(signatures), text, 'resolution')
-        d['resolution'] = {'day': self.day, 'id': e['id'], 'signers': signatures, 'roster': roster}
+        d['resolution'] = {
+            'day': self.day,
+            'id': e['id'],
+            'signers': signatures,
+            'roster': roster,
+            'cause': petition.get('cause', 'loan'),
+        }
         for station, n in roster.items():
             self._letter(signatures[0], n, f'联席班请你18时到{station}接钥匙。若自己的补休已兑现，可以拒接。', 'nomination')
 
@@ -608,6 +703,7 @@ class Campaign:
             d['water'] = min(6, d['water'] + 3)
             self._letter('许澄', MAYOR, f"晚班旁通已接上，实测蓄水{d['water']}格。", 'water')
             d['support_used'] = True
+            self._check_emergency_water()
         res = d['resolution']
         volunteers = {}
         if res:
@@ -623,6 +719,7 @@ class Campaign:
                     and self._recent(n, 'nomination')
                     and self._case_for_meeting(n)
                     and not recalled
+                    and not (res.get('cause') == 'outage' and self._recent(n, 'restored_water', 1))
                 ):
                     volunteers[station] = n
         for n in LOAN:
@@ -736,8 +833,15 @@ class Campaign:
         for n, p in self.people.items():
             p['route'] = [p['route'][-1]]
         self._schedule_node()
-        if self.data['outcome']:
-            return
+        for n, p in self.people.items():
+            if p['activityNode'] != [self.day, self.hour]:
+                p['activity'] = self._idle_activity(n)
+                p['activityNode'] = [self.day, self.hour]
+        if not self.data['outcome']:
+            self._walking_encounters(views)
+        self._reply()
+
+    def _walking_encounters(self, views):
         routes = {n: p['route'] for n, p in self.people.items()}
         limit = max(map(len, routes.values()))
         busy = set()
@@ -758,11 +862,9 @@ class Campaign:
         d = self.data
         if self.hour == HOURS[-1]:
             d.update(day=self.day + 1, hour=HOURS[0])
-            self._reply()
             self._morning()
             return
         d['hour'] = HOURS[HOURS.index(self.hour) + 1]
-        self._reply()
         {
             9: self._work,
             12: self._lunch,
@@ -776,10 +878,17 @@ class Campaign:
         d = self.data
         if d['outcome']:
             return d['outcome']['text']
+        if d['resolution'] and d['resolution'].get('cause') == 'outage':
+            return '两层已联署另调泵房和水渠。18时才交钥匙，清渠班若赶得及带回复测读数，接班人会重新决定。'
         if d['resolution']:
             return '三层换班板已贴公开接管决议，18时才交两把钥匙。现在仍能更正借班、安排替岗。'
+        if d['petition'] and d['petition'].get('cause') == 'outage':
+            due = max(self.day, d['petition']['day'] + 1)
+            return f'农场与机械部联名要求恢复供水。第{due}天14时巡水，16时按实际读数议班。可以签发清渠支援单。'
         if d['petition']:
             return '跨层联名已贴在换班板。18时看泵房和水渠谁接钥匙；下次会议前还来得及改排班。'
+        if d['damage'] and d['damage']['active']:
+            return f"爆管后仍在应急供水。蓄水{d['water']}/6格，检修积{d['backlog']}件。14时核水，16时公开议班。派支援班清渠可恢复旁通。"
         if self.day == 1 and self.hour < 9:
             return '下层修泵、中层种植、上层管线路和记录。今天检修台想借林禾等人一班，约好晚班归建。9时点名，14时看水表，18时交钥匙。'
         job = DAYS[self.day - 1][0]
@@ -815,7 +924,12 @@ class Campaign:
                 d['pending'].append({'to': n, 'text': text})
                 self._promise(text, e['id'], private=n)
             else:
+                target = command.get('postedAt', '三层换班板')
+                if target not in ('三层换班板', *BOARDS.values()):
+                    raise ValueError('请选择一处换班板或三层同时张贴。')
                 e = self._post(MAYOR, text, 'notice')
+                if target != '三层换班板':
+                    e.update(postedAt=target, to=target)
                 self._promise(text, e['id'])
         else:
             raise ValueError('未知任期操作。')
@@ -876,5 +990,7 @@ class Campaign:
         game.data = deepcopy(state)
         game.data['version'] = 2
         game.data.setdefault('relief', [])
+        game.data.setdefault('damage', None)
+        game.data.setdefault('custody', None)
         game._initialize_residents()
         return game

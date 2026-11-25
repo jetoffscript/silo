@@ -261,6 +261,60 @@ class CampaignTests(unittest.TestCase):
             s = advance(copy, 'shift')
             self.assertTrue(any(e['from'] == '林禾' and words in e['text'] for e in s['inbox']))
 
+    def test_public_emergency_from_opening_save_can_be_prevented(self):
+        founding = Campaign(23)
+        state = founding.snapshot()
+        self.assertIn('爆管', state['briefing'])
+        self.assertTrue(any('蓄水' in e['text'] and '欠休' in e['text'] for e in state['board']))
+        self.assertGreater(sum(p['debt'] for p in founding.people.values()), 0)
+        watch, intervene = (Campaign.restore(founding.dump()) for _ in range(2))
+        advance(watch, 'day')
+        self.assertTrue(any(e.get('tag') == 'petition' for e in watch.snapshot()['board']))
+        self.assertFalse(watch.data['outcome'])
+        self.assertIn('第2天14时', watch.snapshot()['briefing'])
+        self.assertNotIn('明日', watch.snapshot()['briefing'])
+        from_warning = Campaign.restore(watch.dump())
+        order(from_warning, 'water')
+        advance(from_warning, 'shift')
+        self.assertFalse(from_warning.data['outcome'])
+        self.assertFalse(from_warning.data['resolution'])
+        for game, orders in ((watch, ()), (intervene, ('one', 'water')), (from_warning, ('one', 'water'))):
+            while not game.data['outcome']:
+                if game.hour == 8:
+                    for k in orders:
+                        order(game, k)
+                advance(game, 'day')
+        self.assertFalse(watch.data['outcome']['won'])
+        self.assertTrue(intervene.data['outcome']['won'])
+        self.assertTrue(from_warning.data['outcome']['won'])
+        self.assertTrue(all(h['owner'] == '联席班' for h in watch.data['handovers'][-2:]))
+        self.assertEqual(watch.data['handovers'][-1]['day'], watch.data['day'])
+        self.assertTrue(any(e['day'] < watch.day and e.get('tag') == 'petition' for e in watch.data['log']))
+
+    def test_water_crews_can_still_present_new_evidence_after_the_vote(self):
+        g = Campaign(23)
+        advance(g, 'day')
+        until(g, 2, 16)
+        self.assertEqual(g.data['resolution']['cause'], 'outage')
+        self.assertIsNone(g.data['outcome'])
+        order(g, 'water')
+        advance(g, 'shift')
+        self.assertIsNone(g.data['outcome'])
+        self.assertTrue(any(e.get('tag') == 'repair' and e['time'] == '18:00' for e in g.data['log']))
+        self.assertEqual({h['owner'] for h in g.data['handovers'][-2:]}, {'市政'})
+        self.assertFalse(g.data['damage']['active'])
+
+    def test_quiet_baseline_and_emergency_opportunity_are_public(self):
+        calm = Campaign(18)
+        tense = Campaign(23)
+        self.assertEqual(calm.data['water'], 4)
+        self.assertFalse(any(p['debt'] for p in calm.people.values()))
+        self.assertLess(tense.data['water'], calm.data['water'])
+        self.assertGreater(tense.data['backlog'], calm.data['backlog'])
+        for n, p in tense.people.items():
+            if p['debt']:
+                self.assertTrue(any('欠休' in m['text'] for m in p['memory']))
+
     def test_endings_reject_changes_and_bad_actions_are_atomic(self):
         game = Campaign(0)
         for action in [

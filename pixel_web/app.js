@@ -78,9 +78,38 @@ async function connect() {
     apply(data, true);
     conn.hidden = true;
     $("workspace").hidden = false;
+    offerEntry();
   } catch {
     showConnection("无法读取地堡时钟。确认本机试玩服务已启动后重新连接。");
   }
+}
+let entryChecked=false;
+function dismissEntry(){
+  $("entry").hidden=true;
+  $("workspace").classList.remove("choosing-entry");
+  // This marks the choice only. The saved and currently running worlds stay on the server.
+  try{sessionStorage.setItem("silo-entry-seen","1")}catch{}
+}
+function offerEntry(){
+  if(entryChecked)return;
+  entryChecked=true;
+  if(state.resumed||state.revision!==0||state.mode!=="shift"||ended())return;
+  try{if(sessionStorage.getItem("silo-entry-seen"))return}catch{}
+  $("entry-load").hidden=!state.canLoad;
+  $("entry").hidden=false;
+  $("workspace").classList.add("choosing-entry");
+}
+$("entry-skip").onclick=dismissEntry;
+$("entry-shift").onclick=dismissEntry;
+$("entry-campaign").onclick=()=>act({type:"new",mode:"campaign"});
+$("entry-load").onclick=()=>act({type:"load"},{message:"已恢复上次存档。"});
+$("first-rollcall").onclick=()=>act({type:"advance",target:"step"});
+function showFirstMorning(){
+  const dawn=state.mode==="campaign"&&state.day===1&&state.minute===480&&!ended();
+  const note=dawn&&state.inbox.find(e=>e.kind==="letter"&&e.from==="林禾"&&e.to==="市长");
+  const quote=$("first-letter");quote.hidden=!note;
+  if(note){quote.replaceChildren(el("p","",note.text),el("footer","",note.from+"　"+note.time))}
+  $("first-rollcall").hidden=!dawn;
 }
 function reportError(message) {
   stop();
@@ -152,6 +181,7 @@ async function act(cmd, opts = {}) {
 function apply(data, reset) {
   const old = state;
   state = data;
+  if(!$("entry").hidden && (data.revision>0||data.resumed))dismissEntry();
   updatePerspective(state, (value) => act({type: "perspective", value}));
   if (reset) {
     stop();
@@ -171,9 +201,11 @@ function apply(data, reset) {
       ? "任期结算"
       : "交接备忘";
   scene.update(state.people, reset, state.map, state.day + "/" + state.time, Boolean(run && run.mode !== "play"));
+  scene.setEnvironment(state.environment);
   scene.observe(state.events, state.day, state.time);
   drawShortcuts();
   drawOrders();
+  showFirstMorning();
   drawFollow();
   drawRecords();
   finishStrip();
@@ -272,6 +304,9 @@ function showOutcome() {
   }
   const actions = el("div", "dialog-actions");
   actions.append(
+    button("同一开局再试", "secondary", () =>
+      act({type: "new", mode: state.mode, seed: state.seed}, {close: true, message: "同一种子的第一天已打开。"})
+    ),
     button("查看值班记录", "secondary", () => {
       dialog.close();
       chooseTab("live");
@@ -284,6 +319,8 @@ function controls() {
   if (!state) return;
   const over = ended();
   $("save").disabled = pending;
+  $("first-rollcall").disabled=pending||over;
+  $("entry-skip").disabled=pending;
   $("load").disabled = pending || !state.canLoad;
   $("new").disabled = pending;
   $("load").title = state.canLoad ? "恢复已保存的进度" : "还没有存档";
@@ -537,8 +574,25 @@ function drawRecords() {
     kind.append(glyph(symbol), document.createTextNode(label));
     const content = el("div", "log-content");
     const where = e.place && e.kind === "talk" ? ` · ${e.place}` : "";
-    const party = String(e.from || "") + (e.to ? ` → ${e.to}` : "") + where;
-    if (party) content.append(el("span", "log-party", party));
+    const party = el("span", "log-party");
+    const participants = (names) => {
+      for (const part of String(names || "").split(/([、，,；;])/)) {
+        if (state.people.some((p) => p.name === part)) {
+          const link = button(part, "resident-link", () => follow(part));
+          link.title = "跟随" + part;
+          party.append(link);
+        } else {
+          party.append(part);
+        }
+      }
+    };
+    participants(e.from);
+    if (e.to) {
+      party.append(" → ");
+      participants(e.to);
+    }
+    party.append(where);
+    content.append(party);
     content.append(el("p", "log-text", e.text));
     showSource(content, e, state.events);
     row.append(
@@ -587,6 +641,14 @@ function compose(kind, recipient = "") {
       ),
     );
   }
+  let boardSite;
+  if (!isMail && state.mode === "campaign") {
+    boardSite = el("select");
+    for (const place of ["三层换班板", "下层换班板", "中层换班板", "上层换班板"]) {
+      boardSite.add(new Option(place, place));
+    }
+    f.append(label("张贴地点", boardSite));
+  }
   const text = el("textarea");
   text.required = true;
   text.maxLength = 2000;
@@ -614,7 +676,7 @@ function compose(kind, recipient = "") {
     const success = await act(
       isMail
         ? { type: "letter", to: select.value, text: text.value.trim() }
-        : { type: "notice", text: text.value.trim() },
+        : { type: "notice", text: text.value.trim(), postedAt: boardSite?.value },
       { close: true, message: isMail ? "私信已寄出。" : "市长通告已张贴。" },
     );
     if (success) {
@@ -628,8 +690,32 @@ function compose(kind, recipient = "") {
 }
 $("notice").onclick = () => compose("notice");
 $("letter").onclick = () => compose("letter");
+scene.onInspect=(kind,floor)=>{
+  const env=state.environment;if(!env)return;
+  if(kind==="water"){
+    showDialog("灌溉明渠 · 水尺");
+    const readout=el("p","level-reading",env.water+" / 6 格");
+    const meter=el("div","level-meter");meter.setAttribute("aria-hidden","true");for(let i=0;i<6;i++)meter.append(el("i",i<env.water?"filled":""));
+    body.append(readout,meter);
+    const report=state.inbox.findLast(e=>e.day===state.day&&new RegExp("(?:还剩|蓄水|实测)"+env.water+"格").test(e.text));
+    if(report)body.append(objectRecord(report));
+    return;
+  }
+  const stage=env.board;
+  showDialog(["","下层","中层","上层"][floor]+"换班板");
+  const tag={petition:"petition",resolution:"resolution",takeover:"resolution"}[stage];
+  const record=tag?state.board.findLast(e=>e.tag===tag):state.board.at(-1);
+  if(record)body.append(objectRecord(record));
+  if(stage==="takeover"){
+    const receipt=state.events.findLast(e=>e.day===state.day&&e.kind==="report"&&e.text.startsWith("18时交班实录"));
+    if(receipt)body.append(objectRecord(receipt));
+  }
+  if(!body.children.length)body.append(el("p","dialog-hint","换班板上还没有公开记录。"));
+};
+function objectRecord(e){const quote=el("blockquote","object-record");quote.append(el("p","",e.text),el("footer","",e.from+"　　第 "+e.day+" 天 "+e.time));return quote;}
 function newGame(initial = "shift") {
   if (pending) return;
+  if(!$("entry").hidden)dismissEntry();
   showDialog("新开局");
   let mode = initial;
   const f = el("form"),
@@ -658,6 +744,9 @@ function newGame(initial = "shift") {
   seed.step = "1";
   seed.placeholder = "随机";
   f.append(label("世界种子（可选）", seed));
+  f.append(button("沿用本局种子 " + state.seed, "small-quiet", () => {
+    seed.value = String(state.seed);
+  }));
   f.append(
     el("p", "dialog-hint", "开启后会替换当前进度。已保存的存档可随时读回。"),
   );
