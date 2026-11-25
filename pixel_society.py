@@ -4,6 +4,7 @@ import re
 from memory import shorten, terms
 from pixel_equipment import store_finished_lamp
 import pixel_pursuits
+import pixel_relief_mail
 from world import ROSTER
 
 
@@ -173,16 +174,18 @@ def speak_on_walk(game, pair, views, moment, tick, point, map_data):
     burden = b['debt'] * 7 + b['grievance'] * 2 + max(0, 45 - b['energy'])
     trust = b['trust'].get(first, 48)
     if b['energy'] < 35 or burden > 28:
-        say(second, first, f"我还有{b['debt']}班轮休没拿，今晚只想歇脚。" if b['debt'] else '这班走下来腿软，我先回去睡。', 'declined')
+        say(second, first, f"我还有{b['debt']}班轮休没拿，今晚只想歇脚。" if b['debt'] else '这班走下来腿软，我先回去睡。', 'declined')['because'] = offer['id']
         return True
     if trust + (10 if key == b['wish'] else 0) < 40 + game._roll(second + first, '应约') // 3:
-        say(second, first, '我想把手头的事情先收好。这回别等我了。', 'declined')
+        say(second, first, '我想把手头的事情先收好。这回别等我了。', 'declined')['because'] = offer['id']
         return True
     due = game.day + int(game.hour >= 20)
     if due >= 10:
-        say(second, first, '要收任期末班了。这事我自己记在簿上，下回再约。', 'declined')
+        say(second, first, '要收任期末班了。这事我自己记在簿上，下回再约。', 'declined')['because'] = offer['id']
         return True
     confirmation = say(second, first, f"好，第{due}天晚饭后我去{WISHES[key][1]}找你。", 'accepted')
+    confirmation['because'] = offer['id']
+    confirmation['appointment'] = dict(day=due, minute=20*60, place=WISHES[key][1])
     for name, other in ((first, second), (second, first)):
         people[name]['plan'] = {
             'other': other,
@@ -214,7 +217,7 @@ def keep_evening_plans(game, busy):
                     if person['place'] == wish[1]
                     else f'上次路上约的事我记着；我{reason}，这次赶不过去。'
                 )
-                game._letter(who, pair[1] if who == n else n, explanation, 'missed')
+                game._letter(who, pair[1] if who == n else n, explanation, 'missed')['because'] = plan['because']
                 continue
             came.append(who)
             game._move(who, wish[1], f'赴路上定下的约，到{wish[1]}等人')
@@ -239,7 +242,7 @@ def keep_evening_plans(game, busy):
                 detail = f'我也在{wish[1]}，但这次没有一起做约好的事。'
             else:
                 detail = f'这次没有在约好的地方等到{absent}。'
-            game._action(came[0], detail, 'waited')
+            game._action(came[0], detail, 'waited')['because'] = plan['because']
 
 
 def pass_relief_letters(game):
@@ -287,11 +290,15 @@ def pass_relief_letters(game):
                 game._letter(helper, requester, '转来的信少了日期。我愿意考虑，先请你确认是哪一班。', 'check')
                 game._letter(requester, helper, f'是第{due}天18时在{place}，只替一班。', 'verified')
             else:
-                game._letter(helper, broker, '日期没写，我怕两个班撞上。这次我不签。', 'declined')
+                refusal = game._letter(helper, broker, '日期没写，我怕两个班撞上。这次我不签。', 'declined',because=relay['id'])
                 request['status'] = 'unclear'
+                if game.data['negotiatedRelief']:
+                    pixel_relief_mail.report_missing_date(game,request,refusal)
                 continue
-        if h['energy'] < 48 or h['debt'] or trusted < 42 or h['grievance'] >= 4:
-            game._letter(helper, requester, '这次没法替，我的工时和休息还排不开。', 'declined')
+        prior = pixel_relief_mail.prior_obligation(game,helper,due,request) if game.data['negotiatedRelief'] else ''
+        if prior or h['energy'] < 48 or h['debt'] or trusted < 42 or h['grievance'] >= 4:
+            reason = f'我{prior}，不能再签你这班。' if prior else '这次没法替，我的工时和休息还排不开。'
+            game._letter(helper, requester, reason, 'declined',because=relay['id'])
             request['status'] = 'declined'
             continue
         ack = game._letter(helper, requester, f'我签了第{due}天晚班的代班意向。到{place}当面交簿才算数。', 'volunteer')
@@ -878,6 +885,7 @@ def revisit_dinner(game):
     text = f'上次桌边没等到你，{item}还在我这儿。今晚20时在中层食堂见，能来吗？' if guest == original else f'原来同桌的人婉拒了。今晚20时你愿意到中层食堂同我吃饭吗？'
     invite = game._letter(host, guest, text, 'meal')
     invite['because'] = why
+    invite['appointment'] = dict(day=game.day, minute=20*60, place='中层食堂')
     g = game.people[guest]
     if g['assignment'] == 'extend' and guest in game.data['site_crew']:
         answer = '我刚在检修台点过名，晚班还要留台，这一回别给我留座了。'

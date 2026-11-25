@@ -161,3 +161,144 @@ class OpenTables(unittest.TestCase):
         reply = g.snapshot()['inbox'][-1]
         self.assertEqual(reply.get('because'),missed['id'])
         self.assertIn(missed['text'],reply['text'])
+
+    def test_resident_posts_only_their_own_work_on_the_board_they_really_visit(self):
+        g = Campaign(18, map_version=3)
+        until(g, 8, 12)
+        table = next(t for t in g.data['tables'] if t.get('host') == '卢青')
+        poster = g.data['log'][int(table['source'][1:]) - 1]
+        self.assertEqual(poster['from'], '卢青')
+        self.assertEqual(poster['postedAt'], g.people['卢青']['place'])
+        self.assertNotEqual(g.people['卢青']['route'][0], g.people['卢青']['route'][-1])
+        self.assertIn('不同量程表盘', poster['text'])
+        review = g.data['log'][int(g.people['卢青']['pursuit']['revised'][1:]) - 1]
+        feedback = g.data['log'][int(review['because'][1:]) - 1]
+        self.assertEqual(feedback['to'], '卢青')
+        self.assertNotIn(feedback['from'], poster['text'])
+        self.assertNotIn(feedback['text'], poster['text'])
+        self.assertNotIn('because', poster)
+        until(g, 10, 18)
+        self.assertEqual(sum(t.get('sample') == table['sample'] for t in g.data['tables']), 1)
+
+    def test_old_saves_preserve_the_original_evening_schedule(self):
+        g = Campaign(18, map_version=3)
+        until(g, 8, 9)
+        old = g.dump()
+        old.pop('residentTables', None)
+        restored = Campaign.restore(old)
+        until(restored, 8, 20)
+        self.assertFalse(any(t.get('host') for t in restored.data['tables']))
+
+    def test_a_real_shift_changes_who_takes_and_tries_the_same_hosts_sample(self):
+        g = Campaign(9, map_version=3)
+        until(g, 7, 8)
+        saved = g.dump()
+        for order, learner in ((None, '顾言'), ('extend', '童宁')):
+            with self.subTest(order=order):
+                branch = Campaign.restore(saved)
+                if order:
+                    branch.act({'type': 'order', 'id': order})
+                until(branch, 7, 19)
+                table = next(t for t in branch.data['tables'] if t.get('host') == '林澈' and t['day'] == 7)
+                take = next(
+                    e for e in branch.data['log'] if e.get('tableAction') == 'take_sample' and e['day'] == 7
+                )
+                self.assertEqual((take['from'], take['to']), (learner, '林澈'))
+                demo = branch.data['log'][int(take['because'][1:]) - 1]
+                self.assertEqual((demo['because'], demo['from']), (table['sample'], '林澈'))
+                sheet = branch.data['log'][int(demo['sheet'][1:]) - 1]
+                self.assertIn(learner, sheet['signers'])
+                for n in branch.people:
+                    self.assertEqual(
+                        any(m['source'] == demo['id'] for m in branch.people[n]['memory']), n in sheet['signers']
+                    )
+                restored = Campaign.restore(branch.dump())
+                until(branch, 8, 14)
+                until(restored, 8, 14)
+                self.assertEqual(branch.dump(), restored.dump())
+                applied = [
+                    e
+                    for e in branch.data['log']
+                    if e.get('tableAction') == 'use_sample' and e.get('because') == take['id']
+                ]
+                self.assertEqual(len(applied), int(order is None))
+                if applied:
+                    self.assertEqual(applied[0]['place'], '上层登记台')
+                    self.assertIn(demo['technique'], applied[0]['text'])
+                    receipt = next(
+                        e
+                        for e in branch.data['log']
+                        if e.get('because') == applied[0]['id'] and e['kind'] == 'letter'
+                    )
+                    self.assertEqual((receipt['from'], receipt['to']), ('顾言', '林澈'))
+                    knows = [
+                        n
+                        for n, p in branch.people.items()
+                        if any(m['source'] == receipt['id'] for m in p['memory'])
+                    ]
+                    self.assertCountEqual(knows, ('顾言', '林澈'))
+                else:
+                    absent = next(
+                        e
+                        for e in branch.data['log']
+                        if e.get('posting') == table['source']
+                        and e['from'] == '顾言'
+                        and e.get('tableAction') == 'attendance_choice'
+                    )
+                    self.assertFalse(absent['attending'])
+
+    def test_a_host_on_key_duty_can_miss_their_own_table(self):
+        g = Campaign(1, map_version=3)
+        until(g, 7, 19)
+        table = next(t for t in g.data['tables'] if t.get('host') == '陈冬')
+        choice = next(
+            e
+            for e in g.data['log']
+            if e.get('posting') == table['source']
+            and e['from'] == '陈冬'
+            and e.get('tableAction') == 'attendance_choice'
+        )
+        self.assertFalse(choice['attending'])
+        self.assertIn('领钥匙', choice['text'])
+        sheet = next(
+            e for e in g.data['log'] if e.get('tableAction') == 'sheet' and e['because'] == table['source']
+        )
+        self.assertTrue(sheet['signers'])
+        self.assertNotIn('陈冬', sheet['signers'])
+        self.assertFalse(
+            any(e.get('tableAction') == 'account' and e.get('sheet') == sheet['id'] for e in g.data['log'])
+        )
+
+    def test_confirmed_volunteer_still_keeps_a_municipal_key_with_resident_tables_enabled(self):
+        g = Campaign(18)
+        for day in range(1, 11):
+            g.act({'type': 'order', 'id': 'water' if day < 7 else 'extend'})
+            g.act({'type': 'advance', 'target': 'day'})
+        pump, canal = g.data['handovers'][-2:]
+        self.assertTrue(g.data['outcome']['won'])
+        self.assertEqual((pump['owner'], canal['owner'], canal['who']), ('联席班', '市政', '晚班领班'))
+        self.assertTrue(any(t.get('host') for t in g.data['tables']))
+
+    def test_a_later_trial_can_be_asked_about_by_its_table_date(self):
+        g = Campaign(9, map_version=3)
+        until(g, 8, 14)
+        used = next(e for e in g.data['log'] if e.get('tableAction') == 'use_sample' and e['from'] == '顾言')
+        for n in ('林澈', '顾言', '童宁'):
+            g.act({'type': 'letter', 'to': n, 'text': '昨天晚桌拿的样纸，顾言后来有没有真正试过？你怎么知道？'})
+        until(g, 8, 16)
+        answers = {e['from']: e for e in g.snapshot()['inbox'] if e.get('replyTo')}
+        self.assertEqual(answers['顾言']['because'], used['id'])
+        self.assertIn('回信', answers['林澈']['text'])
+        self.assertNotIn('轮值簿上的相似人名', answers['童宁']['text'])
+
+    def test_only_the_organizer_knows_the_private_reason_to_open_the_table(self):
+        g=Campaign(9,map_version=3)
+        until(g,7,19)
+        for n in ('林澈','顾言'):
+            g.act({'type':'letter','to':n,'text':'林澈为什么办今天的晚桌？'})
+        until(g,7,20)
+        answers={e['from']:e['text'] for e in g.snapshot()['inbox'] if e.get('replyTo')}
+        self.assertIn('补核',answers['林澈'])
+        self.assertNotIn('补核',answers['顾言'])
+        self.assertIn('邀请',answers['顾言'])
+        self.assertNotIn('我打算赴约',answers['顾言'])

@@ -36,4 +36,5 @@ def resident_notebook(world, name):
             basis = '本人来往' if e['kind'] in ('letter', 'report') else '现场动作'
             entries.append(dict(e, basis=basis, source=e['id']))
         priority, energy, debt = person.priority, person.energy, None
-    return dict(name=name, priority=priority, energy=energy, debt=debt, entries=entries)
+    return dict(name=name, priority=priority, energy=energy, debt=debt, entries=entries,
+                stops=list(reversed(person['whereabouts'])) if isinstance(world, Campaign) else [])

@@ -17,6 +17,8 @@ import webbrowser
 from http_model import ChatEndpoint
 from inference import load_responder
 from pixel_game import ROOT, Shift, ROSTER
+import pixel_jobs
+from pixel_facilities import facility_records
 from pixel_space import MAP_VERSION
 from pixel_perspective import mayor_view
 from pixel_mail import compose
@@ -67,13 +69,13 @@ def write_checkpoint(path, data):
 
 
 class Session:
-    def __init__(self, path, offline=False, endpoint=None):
+    def __init__(self, path, offline=False, endpoint=None, *, campaign_entry=False):
         self.path = path
         self.live_model = not offline
         self.model = Residents(endpoint) if self.live_model else None
         self.model_label = "模型 API · " + endpoint.model if endpoint else "本机模型"
-        self.world = (Shift(2010, self.model, map_version=MAP_VERSION) if self.live_model
-                      else Campaign(18, opening='routine', map_version=MAP_VERSION))
+        self.world = (self.attach_residents(Campaign(18, opening='routine', map_version=MAP_VERSION))
+                      if campaign_entry or not self.live_model else Shift(2010, self.model, map_version=MAP_VERSION))
         self.rev = 0
         self.last = None
         self.perspective = "observer"
@@ -103,8 +105,15 @@ class Session:
                 board = 'petition'
             else:
                 board = 'routine'
+            records = facility_records(data)
+            harvest = records['harvest']
             snapshot['environment'] = dict(water=data['water'], wilted=data['wilted'],
+                                           harvestedLossToday=bool(data['wilted'] and harvest and harvest[-1]['day'] == self.world.day
+                                                                   and harvest[-1].get('count') == data['wilted']),
+                                           workPriority=pixel_jobs.priority(self.world), records=records,
                                            backlog=data['backlog'], board=board, lamps=deepcopy(data['workshop']))
+            if 'repairQueue' in data:
+                snapshot['environment']['repairQueue'] = deepcopy(data['repairQueue'])
         else:
             snapshot['environment'] = None
         if self.perspective == 'mayor':
@@ -165,7 +174,7 @@ class Session:
             self.perspective = value
         elif kind == 'retry' and isinstance(self.world, Campaign):
             last = self.world.data
-            opening = 'rupture' if last['damage'] is not None else 'routine'
+            opening = 'oldworks' if 'machineWear' in last else 'rupture' if last['damage'] is not None else 'routine'
             self.world = self.attach_residents(Campaign(last['seed'], opening=opening, map_version=last['mapVersion']))
         elif kind=='new':
             seed=cmd.get('seed')
@@ -187,7 +196,7 @@ class Session:
             if not self.path.is_file():
                 raise ValueError('还没有存档。')
             self.world=self.restore(json.loads(self.path.read_text(encoding='utf-8')))
-        elif kind in ('order','advance','letter','notice'):
+        elif kind in ('order','advance','letter','notice','prioritize'):
             if not self.live_model and isinstance(self.world, Shift):
                 raise ValueError('这份首班存档使用本机模型。可查阅原记录，或新开十天任期。')
             try:
@@ -240,7 +249,7 @@ def serve(port, path, launch, offline=False, endpoint=None):
 
 
 def _serve(port, path, launch, lease, preferred, offline, endpoint):
-    session=Session(path, offline=offline or (endpoint is None and find_spec('mlx_lm') is None), endpoint=endpoint)
+    session=Session(path, offline=offline or (endpoint is None and find_spec('mlx_lm') is None), endpoint=endpoint, campaign_entry=True)
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self,*args,**kwargs):
             super().__init__(*args,directory=str(ROOT/'pixel_web'),**kwargs)

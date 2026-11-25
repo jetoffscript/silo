@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pixel_campaign import Campaign
 from pixel_life_audit import check_routes
+from pixel_space import CONTROL_MAP_VERSION
 
 
 def check_evidence(state, previous_ids):
@@ -16,11 +17,16 @@ def check_evidence(state, previous_ids):
     ids = {e['id'] for e in events}
     if not previous_ids <= ids or len(ids) != len(events):
         raise AssertionError('记录丢失或重复')
+    by_id = {e['id']: e for e in events}
     for e in events:
         if e['id'] in previous_ids:
             continue
         if e.get('because') and e['because'] not in ids:
             raise AssertionError(f'没有原件的因果记录 {e}')
+        if e.get('because'):
+            parent = by_id[e['because']]
+            if int(parent['id'][1:]) >= int(e['id'][1:]) or (parent['day'],parent['time']) > (e['day'],e['time']):
+                raise AssertionError(f"先知道了将来的记录 {parent} → {e}")
         if e.get('duringWalk'):
             p,q = e['positions']
             if p['floor'] != q['floor'] or abs(p['x']-q['x']) + abs(p['y']-q['y']) > 1:
@@ -28,15 +34,22 @@ def check_evidence(state, previous_ids):
     return ids
 
 
-def play(seed,variant):
+def play(seed,variant,map_version=CONTROL_MAP_VERSION, social=False):
     rng = random.Random(f'{seed}:{variant}')
-    game = Campaign(seed)
+    game = Campaign(seed, map_version=map_version)
     state = game.snapshot()
     ids = set()
     commands = []
     while not state['outcome']:
         if state['orders'] and rng.random()<.4:
             action = dict(type='order',id=rng.choice(state['orders'])['id'])
+            commands.append(action)
+            game.act(action)
+        if social and state['time'] == '08:00' and state['day'] < 10 and rng.random() < .5:
+            room = rng.choice(['中层食堂','上层资料室','下层工具间'])
+            floor = rng.choice(['下层换班板','中层换班板','上层换班板','三层换班板'])
+            action = dict(type='notice', text=rng.choice(['夜班谁接的钥匙？','灌溉的水够吗？','晚上哪处暗？']),
+                          gathering=dict(day=state['day'],place=room), postedAt=floor)
             commands.append(action)
             game.act(action)
         if rng.random()<.12:
@@ -64,13 +77,15 @@ if __name__ == '__main__':
     parser.add_argument('--first',type=int,default=0)
     parser.add_argument('--count',type=int,default=48)
     parser.add_argument('--variant',type=int,default=0)
+    parser.add_argument('--map-version', type=int, choices=(1,2,3), default=CONTROL_MAP_VERSION)
+    parser.add_argument('--social', action='store_true', help='add optional evening tables and inspect the resulting trace')
     args=parser.parse_args()
     totals=Counter()
     for seed in range(args.first,args.first+args.count):
         try:
-            day,won,n=play(seed,args.variant)
+            day,won,n=play(seed,args.variant,args.map_version,args.social)
         except Exception:
-            print(f'请复现 --first {seed} --count 1 --variant {args.variant}',flush=True)
+            print(f'请复现 --first {seed} --count 1 --variant {args.variant} --map-version {args.map_version}' + (' --social' if args.social else ''),flush=True)
             raise
         totals['守住' if won else '失控']+=1
         totals['动作数']+=n

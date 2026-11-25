@@ -2,7 +2,9 @@
 // room boundaries; the aisle and doorways remain legible at every hour.
 import { painter } from "./sprites.js";
 import { TILE } from "./rooms.js";
+import { clipLamp } from "./lamp-light.js";
 export function lightingPhase(time) {
+  if (typeof time !== "string" || !/^\d{2}:\d{2}$/.test(time)) return "day";
   const hour = Number(time.slice(0, 2));
   return hour >= 20 || hour < 6 ? "night" : hour >= 18 ? "handover" : "day";
 }
@@ -35,6 +37,43 @@ function workLamp(g, x, y, color) {
   g.r(x - 5, y, 11, 2, color);
   g.r(x - 3, y + 2, 7, 1, "#d8c391");
 }
+function taskLights(g, level, night) {
+  // Recover the colour of the lit surfaces from the cool overhead dimmer.
+  // Only existing electric fixtures illuminate the floor. This pass adds no
+  // activity, faults or people to the scene.
+  const settings = {
+    pump: [0.5, 0.35, 47, 0.8, "#d1c19a"],
+    "archive-stack": [0.5, 0.5, 44, 0.4, "#c4b998"],
+    reading: [0.7, 0.4, 37, 0.65, "#e2c68d"],
+  };
+  for (const fixture of level.fixtures || []) {
+    const setting = settings[fixture.kind];
+    if (!setting) continue;
+    const [across, down, radius, depth, tint] = setting;
+    const x = (fixture.x + fixture.w * across) * TILE;
+    const y = (fixture.y + fixture.h * down) * TILE;
+    g.c.save();
+    clipLamp(g.c, level.tiles, x, y, radius, TILE);
+    // A hooded strip above the spines washes down the shelf, like the
+    // shaded reading lamp over the folio. The rear wall stays in shadow.
+    g.c.beginPath();
+    g.c.rect(x - radius, fixture.y * TILE + 2, radius * 2, radius * 2);
+    g.c.clip();
+    g.c.translate(x, y);
+    g.c.scale(1, depth);
+    const mask = g.c.createRadialGradient(0, 0, 3, 0, 0, radius);
+    mask.addColorStop(0, "#000");
+    mask.addColorStop(0.45, "#000b");
+    mask.addColorStop(1, "#0000");
+    g.c.globalCompositeOperation = "destination-out";
+    g.c.fillStyle = mask;
+    g.c.fillRect(-radius, -radius, radius * 2, radius * 2);
+    g.c.globalCompositeOperation = "source-over";
+    g.c.globalAlpha = night ? 0.35 : 0.2;
+    glow(g, 0, 0, radius, tint);
+    g.c.restore();
+  }
+}
 export function lightLayer(level, width, height, phase) {
   if (phase === "day") return null;
   const canvas = document.createElement("canvas");
@@ -43,6 +82,7 @@ export function lightLayer(level, width, height, phase) {
   const g = painter(canvas),
     night = phase === "night";
   g.r(0, 0, canvas.width, canvas.height, night ? "#101d3850" : "#192f362a");
+  taskLights(g, level, night);
   for (const site of level.sites) {
     const dining = site.name === "中层食堂",
       rest = site.name === "下层休息室";

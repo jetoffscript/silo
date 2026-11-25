@@ -1,6 +1,7 @@
 // Floor finishes are flush. Every solid object is clipped to the exact
 // footprint the simulation uses for the building, including the long aisles.
 import { random } from "./sprites.js";
+import { clipLamp } from "./lamp-light.js";
 import {
   driveTrain,
   shaftWorkshop,
@@ -490,7 +491,10 @@ function fixturesAndLight(g, level, size, art) {
     g.r(lx - beam / 2 - 1, ly - 1, beam + 2, 4, "#38483b");
     g.r(lx - beam / 2, ly, beam, 1, color);
     g.r(lx - beam / 2 + 1, ly + 1, beam - 2, 1, "#c4c2a1");
+    g.c.save();
+    clipLamp(g.c, level.tiles, lx, ly + 3, radius, size);
     glow(g, lx, ly + 3, radius, color);
+    g.c.restore();
   }
 }
 

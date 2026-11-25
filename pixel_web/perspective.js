@@ -24,8 +24,29 @@ export function updatePerspective(state, switchTo) {
 }
 
 export function showSource(content, event, events) {
-  if (!event.because && !event.selectionSource) return;
+  if (!event.because && !event.selectionSource && !event.replyTo) return;
   const byId = events instanceof Map ? events : new Map(events.map((item) => [item.id, item]));
+  if (event.replyTo && event.replyTo !== event.because && byId.has(event.replyTo)) {
+    const thread = document.createElement("details");
+    thread.dataset.evidence = "mail";
+    const heading = document.createElement("summary");
+    heading.textContent = "前面的来信";
+    thread.append(heading);
+    const letters = [];
+    let parent = byId.get(event.replyTo);
+    const visited = new Set([event.id]);
+    while (parent && !visited.has(parent.id)) {
+      visited.add(parent.id);
+      letters.push(parent);
+      parent = byId.get(parent.replyTo);
+    }
+    for (const entry of letters.reverse()) {
+      const line = document.createElement("p");
+      line.textContent = `第${entry.day}天 ${entry.time}　${entry.from} → ${entry.to}　${entry.text}`;
+      thread.append(line);
+    }
+    content.append(thread);
+  }
   const experience = byId.get(event.selectionSource);
   if (experience) {
     const detail = document.createElement("details");

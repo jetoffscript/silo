@@ -129,7 +129,9 @@ class SocietyTests(unittest.TestCase):
         self.assertEqual(action['place'], ROSTER[ask['from']]['地点'])
 
     def test_volunteer_can_preserve_a_key_after_actual_confirmation(self):
-        game = Campaign(18)
+        # Keep the historical D10 correspondence replay, including the unrelated
+        # ambiguous request. An extra walk to a resident table changes who meets.
+        game = Campaign(18, resident_tables=False)
         for day in range(1, 11):
             order(game, 'water' if day < 7 else 'extend')
             advance(game, 'day')
@@ -584,7 +586,9 @@ class SocietyTests(unittest.TestCase):
         self.assertNotIn('亲手交',reply['text'])
 
     def test_overnight_handoff_changes_the_actual_referral_even_when_the_old_contact_has_higher_trust(self):
-        g=Campaign(9)
+        # Original correspondence replay: this version signed first and checked
+        # the competing commitment at handoff. Keep its actual signed receipt.
+        g=Campaign(9, negotiated_relief=False)
         order(g,'extend')
         advance(g,'day')
         start=g.dump()

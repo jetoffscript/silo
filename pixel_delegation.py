@@ -67,12 +67,38 @@ def read_deadline(prefix, day):
     return when(day + int((m['day'] or '').startswith('明')), hour * 60 + minute)
 
 
+DELAY_TAIL = re.compile(r'(?:明[天日](?:早上|上午)?(?:再|才)?(?:投|寄|转|发)(?:出|信)?|今天(?:先|还)?(?:别|不要|不用)(?:投|寄|转|发)(?:出|信)?)[。！？?！!\s]*$')
+
+
+def quoted_first(text):
+    opening = next((i for i,c in enumerate(text) if c in QUOTES), -1)
+    if opening < 0:
+        return None
+    prefix = text[:opening]
+    if not re.fullmatch(r'(?:请|麻烦|劳驾|请你|帮我|希望你)?(?:明天|今天)?(?:只|仅)?(?:转(?:告|达)?|寄|发|捎)(?:这句|原话)?\s*',prefix):
+        return None
+    end = text.find(QUOTES[text[opening]], opening + 1)
+    if end < 0:
+        return None
+    remainder = text[end + 1:].lstrip()
+    who = re.match(r'(?:给|转给|告诉)([^，,。！？?：:\s]{1,14})(.*)$',remainder)
+    if not who or who[1] not in ROSTER:
+        return None
+    tail = who[2].strip('。.!！?？ ，,')
+    if tail and not DELAY_TAIL.fullmatch(tail):
+        return None
+    tomorrow = '明天' in prefix or bool(tail)
+    return '请' + ('明天' if tomorrow else '') + '转告' + who[1] + '：' + text[opening:end+1]
+
+
 def parse_request(text, resident, written_day):
     """Only address an outer request. Require a named addressee and a delimited quotation."""
     text = text.strip()
     if text.startswith(resident):
         text = text[len(resident):].lstrip('，,:： ')
     text = LETTER_HEADER.sub('', text)
+    text = quoted_first(text) or text
+    delayed = False
     verb = VERB.search(text)
     if not verb:
         return None
@@ -95,7 +121,8 @@ def parse_request(text, resident, written_day):
         right = QUOTES[words[0]]
         closing = words.rfind(right)
         follow_up = words[closing+1:].lstrip('。.!！?？ ，,')
-        if closing < 1 or (follow_up and not FOLLOW_UP.fullmatch(follow_up)):
+        delayed = bool(DELAY_TAIL.fullmatch(follow_up))
+        if closing < 1 or (follow_up and not delayed and not FOLLOW_UP.fullmatch(follow_up)):
             return {'error':'请把这一次要寄的原话单独放在一对引号里，我才能照抄。'}
         words = words[1:closing]
     if not words.strip(' 。.!！?？'):
@@ -106,7 +133,43 @@ def parse_request(text, resident, written_day):
         return {'error': '这个期限我看不清。请写清几时前要寄和要转达的原话。'}
     if deadline is None and re.search(r'前|之前|截止|以前|届时', prefix):
         return {'error': '你说的期限是几时？请在收件人前写清最晚投信的时间。'}
-    return {'target': target, 'words': words, 'deadline': deadline, 'instruction': prefix}
+    request = {'target': target, 'words': words, 'deadline': deadline, 'instruction': prefix}
+    if delayed or re.search(r'明天|明日|明早',prefix) and not re.search(r'前|截止',prefix):
+        request['notBefore'] = when(written_day + 1, 8 * 60)
+    return request
+
+
+def thread_request(text, resident, day, chain):
+    referring = re.search(r'(?:把|将)(这件事|这句话|那个记号|刚才那句(?:话|原话)?|上(?:一)?封(?:私信|信|原话)|这封信)'
+                          r'(?:再|也|原样|照样|的原话)?(?:告诉|转告|转达给?|捎给|转给|寄给)\s*',text)
+    if not referring or re.search(r'别|不要|不必|不用|没有让你|听说|据说|如果|假如|已经|有没有|是否|记得',text[:referring.start()]):
+        return None
+    rest = text[referring.end():]
+    if re.search(r'了[没吗么]|过[没吗么]|知不知道|知道了[吗没]', rest):
+        return None
+    target = next((n for n in ROSTER if rest.startswith(n)), None)
+    if not target or target == resident or rest[len(target):].startswith(('和','、','与')):
+        return {'error':'请写明一位收件人的名字，并告诉我要代寄哪句原话。'}
+    parent = next((e for e in chain if e['from'] == '市长'), None)
+    if not parent:
+        return {'error':'请从提到这件事的原回信上回复，或直接把要我转达的原话引出来。'}
+    quotes = re.findall(r'[“「『‘"]([^”」』’"]+)[”」』’"]',parent['text'])
+    if '封' in referring[1]:
+        words = parent['text']
+    elif len(quotes) == 1:
+        words = quotes[0]
+    else:
+        return {'error':'上一封信里哪句是要转达的原话？请单独引出一句，我再排投递时间。'}
+    prefix = text[:referring.start()]
+    later = bool((re.search(r'明天|明早|明日',prefix) and not re.search(r'前|截止',prefix))
+                 or re.search(r'今天(?:还)?(?:先)?(?:别|不用|不要)转',text))
+    try:
+        deadline = read_deadline(prefix, day)
+    except (ValueError, IndexError):
+        return {'error':'这趟应该哪天几点前寄？请写清最后投递时间。'}
+    return dict(target=target, words=words, instruction=prefix, original=parent['id'],
+                notBefore=when(day + 1, 8 * 60) if later else None,
+                deadline=deadline if deadline is not None else (when(day + 1, 24 * 60) if later else None))
 
 
 def unsupported_promise(answer):
@@ -120,7 +183,7 @@ def unclear_contact(text):
     return None
 
 
-def slots(game, sender, deadline):
+def slots(game, sender, deadline, not_before=None):
     p = game.people[sender]
     now = when(game.day, game.hour * 60)
     if p['shift'] in ON_DUTY and game.hour >= 18:
@@ -128,6 +191,8 @@ def slots(game, sender, deadline):
     else:
         working = p['shift'] in ON_DUTY or (sender in game.data['site_crew'] and game.hour < 18)
         first = now + (40 if working else 10)
+    if not_before is not None and first < not_before:
+        first = not_before + 10
     proposed = {EARLY:first, LATER:first + 40}
     end = when(10, 18 * 60)
     return {k:t for k,t in proposed.items() if t <= end and (deadline is None or t < deadline)}
@@ -184,7 +249,11 @@ def accept_request(game, msg, request):
         answer = request['error']
     else:
         record.update(target=request['target'], words=request['words'], deadline=request['deadline'])
-        options = slots(game, sender, request['deadline']) if not game.data['outcome'] else {}
+        if request.get('original'):
+            record['original'] = request['original']
+        if request.get('notBefore') is not None:
+            record['notBefore'] = request['notBefore']
+        options = slots(game, sender, request['deadline'], request.get('notBefore')) if not game.data['outcome'] else {}
         if not options:
             answer = f"我这班在{game.people[sender]['place']}，赶不上这次投信期限。请另托人转给{request['target']}。"
         else:
@@ -196,7 +265,7 @@ def accept_request(game, msg, request):
                 record.update(status='scheduled', due=due)
                 day, time = stamp(due)
                 answer = f"我接下了，打算第{day}天{time}把你的原话投给{request['target']}。"
-    proof = game._letter(sender, '市长', answer, 'delegation_choice', because=source, backend=origin)
+    proof = game._letter(sender, '市长', answer, 'delegation_choice', because=source, backend=origin, replyTo=source)
     record['intent'] = proof['id']
     game.data['delegations'].append(record)
     game.data['reply_backend'] = origin

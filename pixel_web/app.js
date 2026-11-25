@@ -1,3 +1,4 @@
+import { appointment, eventKey, duePapers } from "./reminders.js";
 import { lampBench, lampRack, publicLamps } from "./workshop.js";
 import {EncounterView,witnessed} from "./encounter.js";
 import { updatePerspective, showSource, termDocuments } from "./perspective.js";
@@ -95,6 +96,30 @@ async function connect() {
     showConnection("无法读取地堡时钟。确认本机试玩服务已启动后重新连接。");
   }
 }
+let savedAppointments;
+try {savedAppointments = new Set(JSON.parse(localStorage.getItem("silo-watched-appointments") || "[]"));}
+catch {savedAppointments = new Set();}
+function persistAppointments() {
+  try {localStorage.setItem("silo-watched-appointments", JSON.stringify([...savedAppointments].slice(-60)));} catch {}
+}
+function reminderButton(paper) {
+  const date = appointment(paper);
+  if (!date || stamp(state) >= stamp(date) || ended()) return null;
+  const key = eventKey(state,paper);
+  const b = button("", "small-quiet", () => {
+    if (savedAppointments.has(key)) savedAppointments.delete(key);
+    else savedAppointments.add(key);
+    persistAppointments();
+    label();
+  });
+  const label = () => {
+    const saved = savedAppointments.has(key);
+    b.textContent = (saved ? "已设停表" : "到时停表") + " · " + Math.floor(date.minute / 60) + ":00";
+    b.setAttribute("aria-pressed", String(saved));
+  };
+  label();
+  return b;
+}
 let entryChecked=false;
 function dismissEntry(){
   $("entry").hidden=true;
@@ -105,15 +130,16 @@ function dismissEntry(){
 function offerEntry(){
   if(entryChecked)return;
   entryChecked=true;
-  if(state.resumed||state.revision!==0||state.mode!=="shift"||ended())return;
+  if(state.resumed||state.revision!==0||ended())return;
   try{if(sessionStorage.getItem("silo-entry-seen"))return}catch{}
   $("entry-load").hidden=!state.canLoad;
+  $("entry-shift").hidden=!state.liveModel;
   $("entry").hidden=false;
   $("workspace").classList.add("choosing-entry");
 }
 $("entry-skip").onclick=dismissEntry;
-$("entry-shift").onclick=dismissEntry;
-$("entry-campaign").onclick=()=>act({type:"new",mode:"campaign",opening:"routine"});
+$("entry-shift").onclick=()=>state.mode==="shift" ? dismissEntry() : act({type:"new",mode:"shift",seed:2010});
+$("entry-campaign").onclick=()=>state.mode==="campaign" ? dismissEntry() : act({type:"new",mode:"campaign",opening:"routine"});
 $("entry-load").onclick=()=>act({type:"load"},{message:"已恢复上次存档。"});
 $("first-rollcall").onclick=()=>act({type:"advance",target:"step"});
 function showFirstMorning(){
@@ -168,6 +194,10 @@ async function act(cmd, opts = {}) {
       throw Error(data.error || "操作未完成。");
     }
     conn.hidden = true;
+    if (["new","retry"].includes(cmd.type)) {
+      savedAppointments.clear();
+      persistAppointments();
+    }
     if (opts.close && dialog.open) dialog.close();
     apply(data, ["new", "load", "retry"].includes(cmd.type));
     if (opts.message) toast(opts.message);
@@ -229,6 +259,23 @@ function apply(data, reset) {
   $("day").textContent = `第 ${state.day} 天`;
   $("clock").textContent = state.time;
   $("brief").textContent = state.briefing;
+  const morning = $("morning-lead");
+  const lead = state.deskLead;
+  const original = lead && state.events.find(e => e.id === lead.source);
+  morning.hidden = !original;
+  morning.replaceChildren();
+  if (original) {
+    morning.append(el("p", "", lead.text), button(lead.label, "small-quiet", () => {
+      if (lead.object) {
+        locateLamp(lead.object, lead.slip);
+        inspectLamps(lead.object);
+      } else {
+        showDialog(lead.label);
+        body.append(objectRecord(original));
+        showSource(body, original, state.events);
+      }
+    }));
+  }
   const title = document.querySelector(".paper-title h3");
   title.textContent = state.shiftComplete
     ? "点名报告"
@@ -477,6 +524,26 @@ function start(mode) {
       return;
     }
     if (run !== token) return;
+    const watched = duePapers(state,prev,savedAppointments);
+    if (watched.length && !ended()) {
+      stop();
+      const date = appointment(watched[0]);
+      const floor = state.map.floors.find((level) => level.sites.some((site) => site.name === date.place));
+      if (floor && !selected) scene.setFloor(floor.floor);
+      toast("你关注的约定到了时间 · " + date.place + "。");
+      return;
+    }
+    const appointments = state.board.filter((paper) =>
+      paper.from === "市长" && paper.gathering?.day === state.day
+    );
+    if (!ended() && state.minute === 19 * 60 && appointments.length) {
+      stop();
+      const places = [...new Set(appointments.map((paper) => paper.gathering.place))];
+      const floor = state.map.floors.find((level) => level.sites.some((site) => site.name === places[0]));
+      if (!selected && floor) scene.setFloor(floor.floor);
+      toast("19时到了，你约的晚桌在" + places.join("、") + "。看完可继续推进。");
+      return;
+    }
     if (
       ended() ||
       t <= prev ||
@@ -575,6 +642,24 @@ async function openNotebook(name) {
     page.replaceChildren();
     if (book.priority) page.append(el("p", "book-priority", book.priority));
     page.append(el("p", "book-facts", facts.join("　")));
+    if (book.stops?.length) {
+      const diary = el("details", "decision-slip");
+      diary.append(el("summary", "", "各班人在何处"));
+      const picker = el("select");
+      picker.setAttribute("aria-label", "在岗簿日期");
+      for (const day of new Set(book.stops.map(stop => stop.day))) picker.add(new Option("第 " + day + " 天", day));
+      const entries = el("div", "book-entries");
+      const show = () => {
+        entries.replaceChildren();
+        for (const stop of book.stops.filter(s => s.day === Number(picker.value)).reverse()) {
+          entries.append(el("p", "", String(stop.hour).padStart(2, "0") + ":00　" + stop.place + " · " + stop.activity));
+        }
+      };
+      picker.onchange = show;
+      show();
+      diary.append(picker, entries);
+      page.append(diary);
+    }
     const list = el("div", "book-entries");
     page.append(list);
     if (!book.entries.length) list.append(el("p", "empty", "这本簿子还没有记下事情。"));
@@ -790,10 +875,19 @@ function drawRecords() {
     if (e.gathering) {
       content.append(el("p", "proposal-result", `已留桌 · 第${e.gathering.day}天 19:00　${e.gathering.place}`));
     }
+    const reminder = reminderButton(e);
+    if (reminder) content.append(reminder);
     showSource(content, e, sources);
     const proposal = state.proposals?.find((item) => item.source === e.id);
     if (proposal?.choices?.some((choice) => state.orders.some((order) => order.id === choice.id))) {
-      content.append(button("答复这份提案", "small-quiet", () => openProposal(proposal)));
+      content.append(button("签批提案", "small-quiet", () => openProposal(proposal)));
+    }
+    if (state.mode === "campaign" && !ended() && e.kind === "letter" && e.to === "市长" &&
+        state.people.some((p) => p.name === e.from)) {
+      const reply = button(proposal?.choices?.length ? "另写私信" : "回信", "small-quiet", () => compose("letter", e.from, e), "mail");
+      reply.dataset.reply = String(e.id);
+      reply.setAttribute("data-busy", "");
+      content.append(reply);
     }
     if (proposal && !proposal.choices?.length) {
       const status = {
@@ -840,10 +934,11 @@ function label(text, input) {
   n.append(input);
   return n;
 }
-function compose(kind, recipient = "") {
+function compose(kind, recipient = "", original = null) {
   if (ended() || pending) return;
   const isMail = kind === "letter";
-  showDialog(isMail ? "写私信" : "发布公开通告");
+  const rowTop = original ? document.querySelector(`[data-record="${original.id}"]`)?.getBoundingClientRect().top : null;
+  showDialog(original ? "回复" + original.from : isMail ? "写私信" : "发布公开通告");
   const f = el("form");
   let select;
   if (isMail) {
@@ -854,6 +949,10 @@ function compose(kind, recipient = "") {
       select.append(opt);
     }
     if (recipient || selected) select.value = recipient || selected;
+    if (original) {
+      select.disabled = true;
+      f.append(el("blockquote", "reply-quote", `第${original.day}天 ${original.time} · ${original.from}　${original.text}`));
+    }
     f.append(label("收件人", select));
   } else {
     f.append(
@@ -954,12 +1053,22 @@ function compose(kind, recipient = "") {
     const meeting = tableFold?.open ? {gathering:{place:tablePlace.value, day:Number(tableDay.value)}} : {};
     const success = await act(
       isMail
-        ? { type: "letter", to: select.value, text: message }
+        ? { type: "letter", to: select.value, text: message, ...(original ? {replyTo:original.id} : {}) }
         : { type: "notice", text: text.value.trim(), postedAt: boardSite?.value, ...meeting },
       { close: true, message: isMail ? "私信已寄出。" : "市长通告已张贴。" },
     );
     if (success) {
-      if (isMail) follow(select.value);
+      if (original) {
+        let reply = document.querySelector(`[data-reply="${original.id}"]`);
+        if (!reply) {
+          limit += 2;
+          drawRecords();
+          reply = document.querySelector(`[data-reply="${original.id}"]`);
+        }
+        const row = reply?.closest("[data-record]");
+        if (row && Number.isFinite(rowTop)) window.scrollBy(0, row.getBoundingClientRect().top - rowTop);
+        reply?.focus({preventScroll:true});
+      } else if (isMail) follow(select.value);
       else {
         chooseTab("board");
         const table = state.board.at(-1)?.gathering;
@@ -1071,18 +1180,181 @@ function inspectLamps(kind) {
     body.append(slip);
   }
 }
+function appendRepairLots(lots, receipts, priority, events) {
+  const register = el("div", "repair-register");
+  body.append(register);
+  for (const lot of lots) {
+    const opening = lot.source && receipts.find(
+      ({ r }) => r.kind === "opening" && r.source === lot.source && r.day === lot.day,
+    );
+    const slip = el("details", "repair-lot");
+    slip.dataset.source = lot.source || "";
+    const summary = el("summary");
+    const heading = el("span", "repair-lot-name", opening ? lot.job : "未分项工单");
+    if (opening) {
+      const label = lot.day === state.day ? "今日入架" : "第 " + lot.day + " 天入架";
+      heading.prepend(el("small", "", label));
+    }
+    summary.append(heading, el("b", "lot-count", "余 " + lot.count + " 件"));
+    slip.append(summary);
+    if (opening) {
+      slip.append(objectRecord(opening.e));
+    } else {
+      slip.append(el("p", "dialog-hint", "只保留了件数，来件名称和日期无原件可查。"));
+    }
+    if (opening && lot.source === priority?.chosen) {
+      heading.append(el("small", "", "已签优先"));
+      const order = events.findLast((e) =>
+        e.kind === "report" && e.from === "市长" && e.to === "检修台" &&
+        e.public === true && e.workPriority === lot.source && e.day === state.day
+      );
+      if (order) slip.append(objectRecord(order));
+    } else if (opening && priority?.eligible?.includes(lot.source)) {
+      const sign = button("先修这批", "secondary", async () => {
+        const ok = await act({ type: "prioritize", source: lot.source });
+        if (!ok || !register.isConnected || !dialog.open) return;
+        const opened = new Set(Array.from(register.querySelectorAll("details[open]"), (d) => d.dataset.source));
+        const focusSource = document.activeElement.closest(".repair-lot")?.dataset.source;
+        inspectStock("backlog", state.environment);
+        for (const row of body.querySelectorAll(".repair-lot")) {
+          row.open = opened.has(row.dataset.source);
+          if (row.dataset.source === focusSource) row.querySelector("summary").focus({ preventScroll: true });
+        }
+      });
+      slip.append(sign);
+    }
+    // Each signature may cover several lots. Show only the count that this
+    // original actually signed off against the selected lot.
+    for (const { r, e } of receipts) {
+      if (r.kind !== "roll" && r.kind !== "verified") continue;
+      const matched = (e.repairs || []).filter(
+        (part) => part.source === lot.source && part.day === lot.day && part.job === lot.job,
+      );
+      if (!matched.length) continue;
+      const quantity = matched.reduce((total, part) => total + part.count, 0);
+      slip.append(el("p", "stock-source", "本批已签收 " + quantity + " 件"), objectRecord(e));
+    }
+    register.append(slip);
+  }
+}
+function benchSignature(report, visible) {
+  if (!report?.repairSigner || !report.repairs?.length) return null;
+  const signed = visible.get(report.because);
+  if (signed?.kind !== "action" || signed.from !== report.repairSigner ||
+      signed.place !== "下层检修台" || signed.day !== report.day || !signed.repairs?.length) return null;
+  const slip = el("details", "closing-documents bench-signature");
+  const items = report.repairs.map((r) => (r.job || "未分项工件") + " " + r.count + " 件");
+  slip.append(el("summary", "", report.time + "　" + signed.from + "签收 · " + items.join("、")));
+  slip.append(objectRecord(signed));
+  const order = visible.get(report.priorityOrder);
+  if (order?.kind === "report" && order.public === true && order.from === "市长" && order.to === "检修台")
+    slip.append(objectRecord(order));
+  return slip;
+}
+function inspectStock(kind, env) {
+  const harvest = kind === "harvest";
+  const count = harvest ? env.wilted : env.backlog;
+  const refs = env.records?.[harvest ? "harvest" : "bench"] || [];
+  // A general inbox search could turn a private question into a work ticket.
+  // Only resolve the original event IDs vouched for by the field or workshop.
+  const visible = new Map(state.events.map((e) => [e.id, e]));
+  const receipts = refs
+    .map((r) => ({ r, e: visible.get(r.source) }))
+    .filter(
+      ({ e }) =>
+        e &&
+        ((e.to === "市长" && (e.kind === "letter" || e.kind === "report")) ||
+          (e.kind === "action" &&
+            e.trainingAction === "verified" &&
+            e.place === "下层泵房")),
+    )
+    .reverse();
+  showDialog(harvest ? "青菜畦 · 收成簿" : "检修台 · 待修工单");
+  body.append(
+    el(
+      "p",
+      "level-reading",
+      harvest ? "累计失收 " + count + " 畦" : "待修 " + count + " 件",
+    ),
+  );
+  const lots = harvest ? [] : env.repairQueue || [];
+  const today = receipts.find(({ r, e }) => r.kind === "roll" && e.day === state.day);
+  const signature = today && benchSignature(today.e, visible);
+  if (signature) body.append(signature);
+  if (lots.length) appendRepairLots(lots, receipts, env.workPriority, state.events);
+  if (!receipts.length) {
+    const text =
+      harvest && count === 0
+        ? "尚无失收回报。"
+        : "这份存档保留了数量，未找到对应原件。";
+    body.append(el("p", "dialog-hint", text));
+    return;
+  }
+  const original = ({ r, e }) => {
+    const block = el("div", "stock-original");
+    const title = {
+      harvest: "寄给市长的收成回报",
+      opening: "寄给市长的晨间清点",
+      roll: "检修台点名验收",
+      verified: "泵房签收原件",
+    }[r.kind];
+    block.append(el("p", "stock-source", title), objectRecord(e));
+    if (r.kind === "roll" && e !== today?.e) {
+      const earlier = benchSignature(e, visible);
+      if (earlier) block.append(earlier);
+    }
+    return block;
+  };
+  const latest = receipts[0].r;
+  if (!harvest && (latest.count !== count || latest.day !== state.day))
+    body.append(
+      el("p", "dialog-hint", "原件只记到上次清点，当前数量以台架为准。"),
+    );
+  else if (
+    !harvest &&
+    latest.kind === "verified" &&
+    receipts[1]?.r.count === count + 1
+  )
+    body.append(
+      el(
+        "p",
+        "dialog-hint",
+        "上次清点待修 " + (count + 1) + " 件，随后泵房签收 1 件。",
+      ),
+    );
+  if (!lots.length) body.append(original(receipts[0]));
+  const otherReceipts = lots.length ? receipts : receipts.slice(1);
+  if (otherReceipts.length) {
+    const history = el("details", "closing-documents");
+    const title = lots.length ? "全台清点与签收" : "较早原件";
+    history.append(
+      el("summary", "", title + "（" + otherReceipts.length + "）"),
+    );
+    for (const item of otherReceipts) history.append(original(item));
+    body.append(history);
+  }
+  if (harvest && receipts.length < count)
+    body.append(
+      el(
+        "p",
+        "dialog-hint",
+        "可查回报 " + receipts.length + " 份。其余失收只有累计数。",
+      ),
+    );
+}
 scene.onInspect=(kind,floor)=>{
   if (kind === "lamp-rack" || kind === "bench-lamps") {
     inspectLamps(kind);
     return;
   }
   const env=state.environment;if(!env)return;
+  if(kind==="harvest" || kind==="backlog"){inspectStock(kind,env);return;}
   if(kind==="water"){
     showDialog("灌溉明渠 · 水尺");
     const readout=el("p","level-reading",env.water+" / 6 格");
     const meter=el("div","level-meter");meter.setAttribute("aria-hidden","true");for(let i=0;i<6;i++)meter.append(el("i",i<env.water?"filled":""));
     body.append(readout,meter);
-    const report=state.inbox.findLast(e=>e.day===state.day&&new RegExp("(?:还剩|蓄水|实测)"+env.water+"格").test(e.text));
+    const report=state.inbox.findLast(e=>e.to==="市长"&&e.day===state.day&&e.meter===env.water);
     if(report)body.append(objectRecord(report));
     return;
   }
@@ -1117,6 +1389,7 @@ function newGame(initial = "shift") {
   const opening = el("select");
   opening.add(new Option("随世界种子", "seed"));
   opening.add(new Option("常规交班 · 蓄水四格", "routine"));
+  opening.add(new Option("旧机房交班 · 两张待修工签", "oldworks"));
   opening.add(new Option("爆管次日 · 蓄水一格，三人欠休", "rupture"));
   const openingField = label("上任时的地堡", opening);
   function setMode(m) {

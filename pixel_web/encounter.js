@@ -3,6 +3,7 @@
 // belong to the current scene and are deliberately absent from the record.
 import { painter, personSprite } from "./sprites.js";
 import { TILE, departments } from "./rooms.js";
+import { lightingPhase, lightLayer } from "./shift-light.js";
 const eq = (a, b) =>
   a && b && a.floor === b.floor && a.x === b.x && a.y === b.y;
 const valid = (p, map) =>
@@ -12,7 +13,8 @@ const valid = (p, map) =>
   Number.isInteger(p.y) &&
   map?.floors.some(
     (f) =>
-      f.floor === p.floor && f.tiles[p.y]?.[p.x] && f.tiles[p.y][p.x] !== "#",
+      f.floor === p.floor && f.tiles[p.y]?.[p.x] && f.tiles[p.y][p.x] !== "#" &&
+      !(f.obstacles || []).some(([x, y]) => p.x === x && p.y === y),
   );
 export function witnessed(e, map) {
   return (
@@ -69,6 +71,11 @@ function node(tag, cls, text) {
   if (cls) n.className = cls;
   if (text) n.textContent = text;
   return n;
+}
+function facing(dx, dy, rest) {
+  if (dx) return dx > 0 ? "east" : "west";
+  if (dy) return dy > 0 ? "south" : "north";
+  return rest;
 }
 export class EncounterView {
   constructor(live, header, close) {
@@ -140,6 +147,8 @@ export class EncounterView {
     this.canvas.width = w * TILE;
     this.canvas.height = h * TILE;
     this.floor = p.floor;
+    const level = map.floors.find((floor) => floor.floor === p.floor);
+    this.lighting = lightLayer(level, map.width, map.height, lightingPhase(event.time));
     this.tags[0].textContent = event.from;
     this.tags[1].textContent = event.to;
     this.returnButton.focus({ preventScroll: true });
@@ -165,24 +174,17 @@ export class EncounterView {
       );
     const end = tick >= max;
     const poses = e.positions.map((p, i) => {
-      if (!traj) return { ...p, dir: i ? "west" : "east", phase: 0 };
+      const rest = i ? "west" : "east";
+      if (end) {
+        const partner = e.positions[1 - i];
+        const dir = facing(partner.x - p.x, partner.y - p.y, rest);
+        return { ...p, dir, phase: 0 };
+      }
       const path = traj[i];
       const j = Math.min(Math.floor(tick), max),
         a = path[j],
-        b = path[Math.min(j + 1, max)],
-        from = end && max ? path[max - 1] : a;
-      const dir =
-        b.x > from.x
-          ? "east"
-          : b.x < from.x
-            ? "west"
-            : b.y > from.y
-              ? "south"
-              : b.y < from.y
-                ? "north"
-                : i
-                  ? "west"
-                  : "east";
+        b = path[Math.min(j + 1, max)];
+      const dir = facing(b.x - a.x, b.y - a.y, rest);
       return {
         floor: a.floor,
         x: a.x + (b.x - a.x) * (tick - j),
@@ -194,17 +196,10 @@ export class EncounterView {
     const g = this.g,
       c = this.canvas;
     g.c.imageSmoothingEnabled = false;
-    g.c.drawImage(
-      this.frames.get(this.floor),
-      this.left * TILE,
-      this.top * TILE,
-      c.width,
-      c.height,
-      0,
-      0,
-      c.width,
-      c.height,
-    );
+    for (const layer of [this.frames.get(this.floor), this.lighting]) {
+      if (layer) g.c.drawImage(layer, this.left * TILE, this.top * TILE,
+        c.width, c.height, 0, 0, c.width, c.height);
+    }
     const ordered = poses
       .map((p, i) => ({ p, i }))
       .sort((a, b) => a.p.y - b.p.y);
@@ -236,6 +231,7 @@ export class EncounterView {
     cancelAnimationFrame(this.raf);
     this.event = null;
     this.tracks = null;
+    this.lighting = null;
     this.live.hidden = false;
     this.header.hidden = false;
     this.root.hidden = true;

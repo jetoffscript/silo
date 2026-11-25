@@ -31,7 +31,7 @@ async function play(seed, opening, policy, width) {
     await page.goto(url);
     await page.click("#entry-skip");
     await page.click("#new");
-    await page.click('[data-mode="campaign"]');
+    await page.click('button[data-mode="campaign"]');
     const form = page.locator("#dialog-body form");
     await form.locator("select").selectOption(opening);
     await form.locator("input").fill(String(seed));

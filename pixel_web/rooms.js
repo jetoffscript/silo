@@ -6,6 +6,7 @@ import {
   paintLampRack,
   paintBenchLamps,
 } from "./workshop.js";
+import { paintHarvest, paintRepairQueue } from "./stock.js";
 import { paintArchitecture, paintFlumeWater } from "./architecture.js";
 import { painter, random } from "./sprites.js";
 import {
@@ -1116,13 +1117,20 @@ export function environmentLayer(data, width, height, env) {
     }
     const bench = data.sites.find((s) => s.name === lampBench);
     const onBench = lamps.filter((lamp) => lamp.place === lampBench);
+    const worktable = data.fixtures?.find((f) => f.kind === "workbench");
+    let queue;
+    if (worktable && Number.isInteger(env?.backlog) && env.backlog >= 0) {
+      queue = paintRepairQueue(g, worktable, TILE, env.backlog, onBench.length > 0);
+      objects.push(queue);
+    }
     if (bench && onBench.length) {
-      const worktable = data.fixtures?.find((f) => f.kind === "workbench");
       const x = worktable
         ? (worktable.x + worktable.w - 2) * TILE + 4
         : (bench.x + 1) * TILE + 4;
       const y = worktable ? worktable.y * TILE + 5 : (bench.y - 1) * TILE + 1;
-      objects.push(paintBenchLamps(g, x, y, onBench));
+      const lamp = paintBenchLamps(g, x, y, onBench);
+      if (queue) lamp.h = Math.min(lamp.h, queue.y - lamp.y);
+      objects.push(lamp);
     }
   }
   const boardFixture = data.fixtures?.find((f) => f.kind === "board");
@@ -1159,6 +1167,17 @@ export function environmentLayer(data, width, height, env) {
       label: "查看明渠水尺，" + env.water + " / 6 格",
     });
   }
+  const greens = data.fixtures?.find((f) => f.kind === "greens");
+  if (greens && Number.isInteger(env.wilted) && env.wilted >= 0)
+    objects.push(
+      paintHarvest(
+        g,
+        greens,
+        TILE,
+        env.wilted,
+        env.harvestedLossToday === true,
+      ),
+    );
   const site = data.sites.find((s) => s.name.endsWith("换班板"));
   if (
     site &&

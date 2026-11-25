@@ -43,6 +43,10 @@ def physical_request(letter, place):
         return None
     move = re.search(r'(?:把|将)(?P<item>[^，。：:？！?]{1,28}?)(?:放[到在进回]|送[到去回]|拿[到去回]|搬[到去进回]|带[到去回])', letter)
     if not move:
-        return None
+        pickup = re.search(r'(?:去|到)[^。！？，,；;]{1,24}?(?:找|跟|向|从)[^。！？，,；;]{1,12}?(?:领(?!完)|领取|取回|借走|拿取)([^。！？，,；;]{1,20})', letter)
+        if not pickup:
+            return None
+        item = pickup[1].strip('“”「」 ')
+        return f'我知道你让本人去领“{item}”。我现在在{place}，领用簿上没有这件实物的交接单，仍未领取。'
     item = move['item'].strip('「」“” ')
     return f'我在{place}，还没有这趟运送“{item}”的交接单。要去哪里跟谁领件？'

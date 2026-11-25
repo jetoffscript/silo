@@ -76,6 +76,11 @@ def answer(name, person, text=''):
             return '我收到过试用人的回信。' + message['text'], ref['source']
         note = next(m for m in person['memory'] if m['source'] == card['shown'])
         return f"第{note['day']}天给{note['participants'][1]}看过，之后我还没收到试用回信。", note['source']
+    if card.get('tableTrial'):
+        trial = card['tableTrial']
+        source = trial.get('used') or trial['source']
+        note = next(m for m in reversed(person['memory']) if m['source'] == source)
+        return f"第{note['day']}天，{note['text']}", source
     for key in ('revised', 'shown', 'made'):
         if key in card:
             note = next(m for m in reversed(person['memory']) if m['source'] == card[key])
@@ -98,14 +103,28 @@ def home_break(game, name, period='午休', break_source=None):
     p = game.people[name]
     card = p['pursuit']
     if (
-        card.get('revised')
-        or p['energy'] < 40
+        p['energy'] < 40
         or p['debt'] > 1
         or p['place'] != card['workplace']
         or card.get('lastDay') == game.day
     ):
         return
     cfg = PROFILES[name]
+    trial = card.get('tableTrial')
+    if trial and not trial.get('used') and trial['day'] < game.day:
+        p['activity'] = f"{period}在自己的{SAMPLES[cfg['做法']]}上试晚桌带回来的办法"
+        text = f"我在关于{cfg['对象']}的{SAMPLES[cfg['做法']]}上照{trial['maker']}演示的那样，{trial['technique']}，又拿原样对了一遍。"
+        used = game._action(name,text,'table_trial_used')
+        used.update(tableAction='use_sample',because=trial['source'])
+        if break_source:
+            used['breakSource'] = break_source
+        game._letter(name,trial['maker'],f"我在{p['place']}拿自己的{SAMPLES[cfg['做法']]}试过了。"
+                     f"你教我的一步是{trial['technique']}，我用来核对{cfg['对象']}。",'table_trial_reply',because=used['id'])
+        trial['used'] = used['id']
+        card['lastDay'] = game.day
+        return
+    if card.get('revised'):
+        return
     sample = card.get('sample')
     # A listener who prefers a model waits for an actual encounter. A private draft needs no audience.
     if cfg['习惯'] == '看样' and not sample and not card.get('waiting'):
@@ -193,6 +212,7 @@ def share_at_board(game, group):
                 or name in busy
                 or q['pursuit'].get('sample')
                 or q['pursuit'].get('revised')
+                or q['pursuit'].get('tableTrial') and not q['pursuit']['tableTrial'].get('used')
                 or q['energy'] < 40
                 or q['debt'] > 1
             ):

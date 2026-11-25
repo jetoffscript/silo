@@ -290,32 +290,6 @@ h2 {
 .resident-hit.selected {
   z-index: 3;
 }
-.resident-hit:after {
-  content: attr(data-name);
-  position: absolute;
-  white-space: nowrap;
-  bottom: 92%;
-  left: 50%;
-  transform: translateX(-50%);
-  pointer-events: none;
-  font-size: clamp(9px, 1.24cqw, 14px);
-  line-height: 1.3;
-  padding: 2px 4px;
-  border: 1px solid #87917d;
-  background: #20271ff2;
-  color: #eeeade;
-  display: none;
-}
-.resident-hit:focus-visible:after,
-.resident-hit:hover:after,
-.resident-hit.selected:after,
-.show-names .resident-hit:after {
-  display: block;
-}
-.resident-hit.selected:after {
-  border-color: #e1b461;
-  color: #f7d488;
-}
 .resident-hit.selected:before {
   content: "";
   position: absolute;
@@ -1171,9 +1145,6 @@ form button[type="submit"],
 #route-status:empty {
   display: none;
 }
-.resident-hit:after {
-  font-size: clamp(10px, 1.4cqw, 15px);
-}
 @media (max-width: 760px) {
   .floor-controls {
     padding: 5px 8px;
@@ -1531,6 +1502,25 @@ form button[type="submit"],
   color: var(--muted);
   font-size: 12px;
 }
+.stock-source { margin: .6rem 0 .2rem; font-size: .8rem; color: var(--muted); }
+.repair-register { margin: .7rem 0; border-block: 1px solid #606b57; }
+.repair-lot + .repair-lot { border-top: 1px solid #465142; }
+.repair-lot > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .45rem .25rem;
+  cursor: pointer;
+}
+.repair-lot > summary::-webkit-details-marker { display: none; }
+.repair-lot > summary::before { content: "▸"; color: #adb49a; }
+.repair-lot[open] > summary::before { content: "▾"; }
+.repair-lot-name { font-weight: 600; color: #e3dcc1; }
+.repair-lot small { display: block; font-weight: 400; color: var(--muted); }
+.lot-count { margin-left: auto; white-space: nowrap; font: 600 .85rem var(--mono); }
+.repair-lot > .dialog-hint { margin: .15rem 0 .65rem; }
+.repair-lot > button { margin: .1rem 0 .6rem; }
 #map-objects {
   z-index: 3;
 }
@@ -1579,18 +1569,30 @@ form button[type="submit"],
 .mail-forward { margin: .25rem 0; }
 .mail-forward summary { cursor: pointer; padding: .35rem 0; color: #cfbf92; }
 
-/* Keep the two optional nameplates on opposite shoulders during a pass. */
-.resident-hit[data-passing-side="left"]::after {
-  left: auto;
-  right: 105%;
-  bottom: 45%;
-  transform: none;
-}
-.resident-hit[data-passing-side="right"]::after {
-  left: 105%;
-  bottom: 8%;
-  transform: none;
-}
 .decision-slip { margin: .45rem 0; padding: .45rem .65rem; border-left: 2px solid var(--muted); }
 .decision-slip summary { cursor: pointer; width: fit-content; }
 .decision-slip ul { padding-left: 1.3rem; margin: .45rem 0; }
+.reply-quote { margin: .2rem 0 1rem; padding: .5rem .75rem; border-left: 2px solid #aa9665; color: var(--muted); line-height: 1.65; }
+
+/* The optional nameplates are fitted to the clear area around the actual
+   sprites. Their native hit buttons stay at the feet for Tab and arrow keys. */
+.resident-hit,.crowd-name { -webkit-tap-highlight-color:transparent; }
+.crowd-names { position:absolute;inset:0;z-index:4;pointer-events:none; }
+.crowd-name {
+  position:absolute;pointer-events:auto;cursor:pointer;display:grid;place-items:center;min-height:0;min-width:0;
+  white-space:nowrap;margin:0;padding:0 4px;border:1px solid #939b83;border-radius:1px;
+  background:#252e24f5;color:#eeeade;font:500 clamp(10px,1.4cqw,15px)/1.3 var(--ui);
+}
+.crowd-name.chosen {border-color:#e1b461;color:#f7d488;}
+.crowd-name:not([data-anchor="north"])::before {
+  content:"";position:absolute;pointer-events:none;top:var(--line-y);left:var(--line-x);
+  width:var(--length);height:1px;background:#cacfad;transform-origin:left center;transform:var(--angle);
+}
+.crowd-name[hidden],.crowd-pick[hidden]{display:none;}
+.resident-hit[data-crowded="true"] .activity-sign{visibility:hidden;}
+.crowd-pick {position:absolute;z-index:7;display:flex;flex-wrap:wrap;gap:3px;padding:4px;border:1px solid #a99b72;background:#263227;box-shadow:0 2px 0 #132016;}
+.crowd-pick button {color:#e5dfc8;min-height:35px;padding:3px 8px;white-space:nowrap;border:1px solid #77816c;background:#344237;}
+.crowd-pick button:focus-visible {outline:2px solid #e4be76;outline-offset:-2px;}
+.crowd-pick .crowd-dismiss {min-width:29px;color:#c7cfb9;}
+#morning-lead { margin-top: .6rem; padding-top: .65rem; border-top: 1px dashed #88816a; }
+#morning-lead p { margin: 0; }

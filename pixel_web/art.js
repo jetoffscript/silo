@@ -1,3 +1,10 @@
+import {
+  arrangeFeet,
+  stairStep,
+  CrowdNames,
+  CrowdPicker,
+  tappedPeople,
+} from "./crowd.js";
 import { planPassing, passingOffset } from "./passing.js";
 import { markFollowPath } from "./follow-route.js";
 import { lightingPhase, lightLayer } from "./shift-light.js";
@@ -40,6 +47,8 @@ function travelPose(route, tick, initial) {
     y: p.y + (q.y - p.y) * frac,
     facing: face,
     moving: i < route.length - 1,
+    stepX: p.floor === q.floor ? q.x - p.x : 0,
+    stepY: p.floor === q.floor ? q.y - p.y : 0,
     phase: (Math.floor(tick * 2) % 2) + 1,
   };
 }
@@ -65,6 +74,7 @@ export class SiloMap {
     this.phase = null;
     this.socialPoses = new Map();
     this.objectButtons = new Map();
+    this.objectAreas = new Map();
     this.environmentKey = null;
     this.objects = document.createElement("div");
     this.objects.id = "map-objects";
@@ -90,6 +100,8 @@ export class SiloMap {
     this.worldTick = "";
     this.mapKey = "";
     this.tabs = document.getElementById("floor-switch");
+    this.walkable = new Map();
+    this.installCrowdControls();
     this.installKeyboard();
     this.tabs.addEventListener("click", (e) => {
       const b = e.target.closest("[data-floor]");
@@ -102,6 +114,75 @@ export class SiloMap {
       this.onReplay?.();
       this.rewind();
     });
+  }
+  installCrowdControls() {
+    const stage = this.canvas.parentElement;
+    this.crowdNames = new CrowdNames(stage);
+    this.crowdPicker = new CrowdPicker(
+      stage,
+      (name) => this.onPick(name),
+      () => {
+        if (this.freezeAt !== null && this.replay) {
+          const pause = elapsed() - this.freezeAt;
+          this.start += pause;
+          this.end += pause;
+        }
+        this.freezeAt = null;
+        this.draw();
+      },
+    );
+    this.freezeAt = null;
+    this.pointed = "";
+    const redraw = () => {
+      if (!this.replay && this.frames.size) this.draw();
+    };
+    stage.addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "mouse") return;
+      const el = e.target.closest(".resident-hit, .crowd-name");
+      const name = el?.dataset.name || el?.dataset.labelFor || "";
+      if (this.pointed !== name) {
+        this.pointed = name;
+        redraw();
+      }
+    });
+    stage.addEventListener("pointerleave", () => {
+      this.pointed = "";
+      redraw();
+    });
+    stage.addEventListener("focusin", redraw);
+    stage.addEventListener("focusout", () => queueMicrotask(redraw));
+    this.namesObserver = new MutationObserver(redraw);
+    this.namesObserver.observe(this.container, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    stage.parentElement.addEventListener("scroll", redraw, { passive: true });
+  }
+  pickAt(event, name) {
+    // A keyboard click selects the focused person's native button. For a
+    // pointer, resolve the actual people under the tap in the painted frame.
+    if (!event.detail || !this.drawnPeople?.length) {
+      this.onPick(name);
+      return;
+    }
+    const rect = this.canvas.getBoundingClientRect(),
+      scale = rect.width / this.canvas.width;
+    const x = event.clientX - rect.left,
+      y = event.clientY - rect.top;
+    const hits = tappedPeople(
+      this.drawnPeople,
+      { x: x / scale, y: y / scale },
+      scale,
+    );
+    if (hits.length < 2) {
+      this.onPick(hits[0] || name);
+      return;
+    }
+    this.onReplay?.();
+    this.freezeAt = elapsed();
+    cancelAnimationFrame(this.raf);
+    this.crowdPicker.open(hits, x, y, event.currentTarget);
+    this.draw();
   }
   installKeyboard() {
     const panel = this.canvas.parentElement;
@@ -131,7 +212,12 @@ export class SiloMap {
       panel.focus({ preventScroll: true });
     };
     panel.addEventListener("keydown", (e) => {
-      if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest(".map-object"))
+      if (
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.target.closest(".map-object, .crowd-pick")
+      )
         return;
       if (e.key === "PageUp" || e.key === "PageDown") {
         e.preventDefault();
@@ -218,7 +304,10 @@ export class SiloMap {
           ) + "px";
     };
     outer.addEventListener("scroll", pin, { passive: true });
-    this.overlayResize = new ResizeObserver(pin);
+    this.overlayResize = new ResizeObserver(() => {
+      pin();
+      if (this.frames.size && !this.replay) this.draw();
+    });
     this.overlayResize.observe(outer);
   }
   timelineTime(tick) {
@@ -262,13 +351,17 @@ export class SiloMap {
       scroll.scrollLeft = previous * scroll.scrollWidth;
       return;
     }
-    const level = this.mapData.floors.find(level => level.floor === f);
-    const kind = {1:"engine-pit", 2:"reservoir", 3:"archive-stack"}[f];
-    const landmark = level.fixtures?.find(object => object.kind === kind);
-    scroll.scrollLeft = landmark ? (landmark.x + landmark.w / 2) / this.width * scroll.scrollWidth - scroll.clientWidth / 2 : 0;
+    const level = this.mapData.floors.find((level) => level.floor === f);
+    const kind = { 1: "engine-pit", 2: "reservoir", 3: "archive-stack" }[f];
+    const landmark = level.fixtures?.find((object) => object.kind === kind);
+    scroll.scrollLeft = landmark
+      ? ((landmark.x + landmark.w / 2) / this.width) * scroll.scrollWidth -
+        scroll.clientWidth / 2
+      : 0;
   }
   setFloor(f, manual = false) {
     if (!this.frames.has(f)) return;
+    if (f !== this.floor) this.crowdPicker.close(false);
     if (manual && this.floor !== f) {
       const scroll = this.canvas.parentElement.parentElement;
       if (scroll.scrollWidth > scroll.clientWidth)
@@ -287,6 +380,9 @@ export class SiloMap {
     const env = environment
         ? {
             water: environment.water,
+            backlog: environment.backlog,
+            wilted: environment.wilted,
+            harvestedLossToday: environment.harvestedLossToday,
             board: environment.board,
             lamps: environment.lamps,
           }
@@ -297,6 +393,7 @@ export class SiloMap {
     for (const floor of this.mapData.floors) {
       const result = environmentLayer(floor, this.width, this.height, env);
       this.layers.set(floor.floor, result.canvas);
+      this.objectAreas.set(floor.floor, result.objects);
       const buttons = result.objects.map((o) => {
         const b = document.createElement("button");
         b.type = "button";
@@ -321,10 +418,20 @@ export class SiloMap {
     if (key === this.mapKey) return;
     this.mapKey = key;
     this.mapData = map;
+    this.walkable = new Map(
+      (map?.floors || []).map((l) => [
+        l.floor,
+        {
+          tiles: l.tiles,
+          blocked: new Set((l.obstacles || []).map((p) => p.join(","))),
+        },
+      ]),
+    );
     this.phase = null;
     this.environmentKey = null;
     this.layers.clear();
     this.objectButtons.clear();
+    this.objectAreas.clear();
     this.frames.clear();
     this.floorViews.clear();
     this.signs.clear();
@@ -389,6 +496,7 @@ export class SiloMap {
             p.position,
           ),
       );
+    if (changed) this.crowdPicker.close(false);
     this.people = people;
     if (reset) {
       this.faces.clear();
@@ -422,7 +530,7 @@ export class SiloMap {
         el.type = "button";
         el.className = "resident-hit";
         el.dataset.name = p.name;
-        el.addEventListener("click", () => this.onPick(p.name));
+        el.addEventListener("click", (event) => this.pickAt(event, p.name));
         this.container.append(el);
         this.buttons.set(p.name, el);
       }
@@ -450,6 +558,7 @@ export class SiloMap {
     this.replay = true;
   }
   rewind() {
+    this.crowdPicker.close(false);
     if (!this.longest) return;
     this.begin(false);
     this.draw();
@@ -539,7 +648,7 @@ export class SiloMap {
   }
   draw() {
     cancelAnimationFrame(this.raf);
-    const now = elapsed();
+    const now = this.freezeAt ?? elapsed();
     if (!this.frames.size) {
       for (const b of this.buttons.values()) b.hidden = true;
       return;
@@ -575,7 +684,9 @@ export class SiloMap {
               : "",
         nearCrossing: side.nearCrossing,
         footX: (pose.x + 0.5 + side.x) * TILE,
-        footY: (pose.y + 0.7 + side.y) * TILE,
+        footY:
+          (pose.y + 0.7 + side.y) * TILE +
+          (this.replay ? stairStep(route, tick) : 0),
       });
     }
     const follow = all.find((o) => o.p.name === this.selected);
@@ -620,115 +731,138 @@ export class SiloMap {
       b.hidden = !visible.some((o) => o.p.name === name);
       if (b.hidden) b.dataset.gesture = "";
     }
-    visible.sort(
-      (a, b) => a.footY - b.footY || a.p.name.localeCompare(b.p.name),
-    );
-    const cluster = new Map();
-    for (const o of visible) {
-      const k = o.pose.moving ? o.p.name : o.pose.x + "|" + o.pose.y;
-      const members = cluster.get(k) || [];
-      members.push(o);
-      cluster.set(k, members);
-    }
+    arrangeFeet(visible, this.walkable.get(this.floor), TILE);
+    this.drawnPeople = visible;
     const onWalk = this.replay
       ? (this.walkEvents || []).filter((e) => Math.floor(tick) === e.tick)
       : [];
-    for (const list of cluster.values()) {
-      for (let i = 0; i < list.length; i++) {
-        const { p, pose, footX, footY, passingSide, nearCrossing } = list[i];
-        const x =
-          footX +
-          (list.length > 1
-            ? (i - (list.length - 1) / 2) * Math.min(7, 16 / list.length)
-            : 0);
-        const y = footY + (i % 2) * 1;
-        g.oval(Math.round(x), Math.round(y), 7, 2, "#17271f68");
-        if (p.name === this.selected) {
-          g.oval(Math.round(x), Math.round(y), 8, 3, "#edcf79");
-          g.oval(Math.round(x), Math.round(y), 6, 2, "#4e604e");
-        }
-        const duty =
-          !this.replay || !pose.moving ? this.duties.get(p.name) : null;
-        if (duty) {
-          g.r(x - 6, y + 1, 13, 2, "#90b981");
-          g.r(x - 7, y, 1, 2, "#90b981");
-          g.r(x + 7, y, 1, 2, "#90b981");
-        }
-        let social = this.socialPoses.get(p.name);
-        if (
-          social &&
-          (pose.moving ||
-            visible.find((o) => o.p.name === social.partner)?.pose.moving)
-        )
-          social = null;
-        const facing = social?.facing || pose.facing;
-        const gesture =
-          social?.gesture ||
-          (!pose.moving ? this.workGestures.get(p.name) : "");
-        personSprite(
-          g,
-          p.name,
-          x,
-          y,
-          pose.moving
-            ? pose.phase
-            : duty || social?.gesture === "speak"
-              ? 3
-              : 0,
-          facing,
-          passingSide ? "pass" : gesture,
+    for (const {
+      p,
+      pose,
+      footX: x,
+      footY: y,
+      passingSide,
+      nearCrossing,
+      neighbors,
+    } of visible) {
+      // At a busy threshold a trailing heel leaves a short print in the
+      // genuine direction of travel. Parked residents never draw a trail.
+      if (neighbors && (pose.stepX || pose.stepY) && this.replay) {
+        const dx = -pose.stepX,
+          dy = -pose.stepY;
+        const step = pose.phase === 1 ? 1 : -1;
+        g.r(
+          x + dx * 7 + dy * step * 2,
+          y + dy * 6 + dx * step,
+          2,
+          1,
+          "#d3c99b99",
         );
-        if (social?.item)
-          drawReceivedItem(
-            g,
-            x + (facing === "west" ? -8 : 8),
-            y - 8,
-            social.item,
+        g.r(
+          x + dx * 11 - dy * step * 2,
+          y + dy * 9 - dx * step,
+          2,
+          1,
+          "#c7c39a66",
+        );
+      }
+      g.oval(Math.round(x), Math.round(y), 7, 2, "#17271f68");
+      if (p.name === this.selected) {
+        g.oval(Math.round(x), Math.round(y), 8, 3, "#edcf79");
+        g.oval(Math.round(x), Math.round(y), 6, 2, "#4e604e");
+      }
+      const duty =
+        !this.replay || !pose.moving ? this.duties.get(p.name) : null;
+      if (duty) {
+        g.r(x - 6, y + 1, 13, 2, "#90b981");
+        g.r(x - 7, y, 1, 2, "#90b981");
+        g.r(x + 7, y, 1, 2, "#90b981");
+      }
+      let social = this.socialPoses.get(p.name);
+      if (
+        social &&
+        (pose.moving ||
+          visible.find((o) => o.p.name === social.partner)?.pose.moving)
+      )
+        social = null;
+      const facing = social?.facing || pose.facing;
+      const gesture =
+        social?.gesture || (!pose.moving ? this.workGestures.get(p.name) : "");
+      personSprite(
+        g,
+        p.name,
+        x,
+        y,
+        pose.moving ? pose.phase : duty || social?.gesture === "speak" ? 3 : 0,
+        facing,
+        passingSide ? "pass" : gesture,
+      );
+      if (social?.item)
+        drawReceivedItem(
+          g,
+          x + (facing === "west" ? -8 : 8),
+          y - 8,
+          social.item,
+        );
+      const b = this.buttons.get(p.name);
+      b.dataset.gesture = gesture || "";
+      b.dataset.crowded = String(Boolean(neighbors));
+      b.dataset.passingSide = nearCrossing ? passingSide : "";
+      b.style.left = (x / this.canvas.width) * 100 + "%";
+      b.style.top = (y / this.canvas.height) * 100 + "%";
+      b.dataset.facing = facing;
+      if (this.replay && p.name === this.selected) {
+        const scroll = this.canvas.parentElement.parentElement;
+        if (scroll.scrollWidth > scroll.clientWidth)
+          scroll.scrollLeft = b.offsetLeft - scroll.clientWidth / 2;
+      }
+      const e =
+        onWalk.find((e) => e.from === p.name) ||
+        duty ||
+        (!this.replay || !pose.moving ? this.lastEvents.get(p.name) : null);
+      const key = e ? String(e.id) : "";
+      if (b.dataset.event !== key) {
+        b.dataset.event = key;
+        b.replaceChildren();
+        if (e) {
+          const sign = document.createElement("span");
+          sign.className = "activity-sign " + e.kind;
+          sign.append(
+            icon(
+              e.kind === "talk"
+                ? "talk"
+                : e.kind === "letter"
+                  ? "mail"
+                  : "file",
+            ),
           );
-        const b = this.buttons.get(p.name);
-        b.dataset.gesture = gesture || "";
-        b.dataset.passingSide = nearCrossing ? passingSide : "";
-        b.style.left = (x / this.canvas.width) * 100 + "%";
-        b.style.top = (y / this.canvas.height) * 100 + "%";
-        b.dataset.facing = facing;
-        if (this.replay && p.name === this.selected) {
-          const scroll = this.canvas.parentElement.parentElement;
-          if (scroll.scrollWidth > scroll.clientWidth)
-            scroll.scrollLeft = b.offsetLeft - scroll.clientWidth / 2;
-        }
-        const e =
-          onWalk.find((e) => e.from === p.name) ||
-          duty ||
-          (!this.replay || !pose.moving ? this.lastEvents.get(p.name) : null);
-        const key = e ? String(e.id) : "";
-        if (b.dataset.event !== key) {
-          b.dataset.event = key;
-          b.replaceChildren();
-          if (e) {
-            const sign = document.createElement("span");
-            sign.className = "activity-sign " + e.kind;
-            sign.append(
-              icon(
-                e.kind === "talk"
-                  ? "talk"
-                  : e.kind === "letter"
-                    ? "mail"
-                    : "file",
-              ),
+          if (duty && e === duty) {
+            sign.replaceChildren(
+              icon("check"),
+              document.createTextNode(dutyLabel(duty)),
             );
-            if (duty && e === duty) {
-              sign.replaceChildren(
-                icon("check"),
-                document.createTextNode(dutyLabel(duty)),
-              );
-              b.title = p.name + " · " + duty.text;
-              b.setAttribute("aria-label", "跟随" + p.name + "，" + duty.text);
-            }
-            b.append(sign);
+            b.title = p.name + " · " + duty.text;
+            b.setAttribute("aria-label", "跟随" + p.name + "，" + duty.text);
           }
+          b.append(sign);
         }
       }
     }
+    const area = this.canvas.parentElement.parentElement;
+    const width = this.canvas.clientWidth;
+    this.crowdNames.place(visible, {
+      width,
+      height: this.canvas.clientHeight,
+      scale: width / this.canvas.width,
+      left: area.scrollLeft,
+      right: area.scrollLeft + area.clientWidth,
+      show: this.container.classList.contains("show-names"),
+      highlight: document.activeElement?.dataset.name || this.pointed,
+      selected: this.selected,
+      speakers: new Set(onWalk.flatMap((e) => [e.from, e.to])),
+      objects: this.objectAreas.get(this.floor) || [],
+      pick: (name) => this.onPick(name),
+    });
     const spoken =
       onWalk.find(
         (e) =>
@@ -760,6 +894,7 @@ export class SiloMap {
         ? "行程 · " + follow.p.place
         : "";
     if (status.textContent !== routeLabel) status.textContent = routeLabel;
-    if (this.replay) this.raf = requestAnimationFrame(() => this.draw());
+    if (this.replay && this.freezeAt === null)
+      this.raf = requestAnimationFrame(() => this.draw());
   }
 }

@@ -4,10 +4,18 @@ import re
 from pixel_society import ON_DUTY, WISHES, requested_day
 from pixel_space import position
 from pixel_table_talk import share_experience
+from pixel_pursuits import PROFILES, SAMPLES, technique
 from memory import shorten
 
 
 ROOMS = {wish[1]: key for key, wish in WISHES.items()}
+# A usable sample needs the right material. A knot needs cord, and a half-step
+# mark needs a graduated strip or drawing. The other techniques use paper.
+SAMPLE_MEDIA = {
+    '编结': {'编结'}, '量线': {'量线','绘图'},
+    '绘图': {'绘图','量线','留样','归类'}, '留样': {'绘图','量线','留样','编目','归类'},
+    '编目': {'绘图','留样','编目','归类'}, '归类': {'绘图','留样','编目','归类'},
+}
 
 
 def invitation_in_text(game, text):
@@ -42,7 +50,80 @@ def validate(game, invitation):
 
 def register(game, invitation, poster, agenda):
     poster['gathering'] = dict(invitation)
-    game.data['tables'].append(dict(**invitation, source=poster['id'], agenda=agenda, shared={}, finished=False))
+    table = dict(**invitation, source=poster['id'], agenda=agenda, shared={}, finished=False)
+    game.data['tables'].append(table)
+    return table
+
+
+def visit_boards(game, boards):
+    # All invitations made on the way to lunch are already in the participants'
+    # notebooks. Only now can someone pin a new invitation to the board.
+    if game.day >= 10:
+        return
+    groups = {}
+    for name, person in game.people.items():
+        if person['place'] in boards:
+            groups.setdefault(person['place'], []).append(name)
+    for group in groups.values():
+        offer_work_table(game, group)
+
+
+def offer_work_table(game, group):
+    tables = game.data['tables']
+    dinner = game.data['dinner'] or {}
+    for name in group:
+        p = game.people[name]
+        card = p['pursuit']
+        if not (card.get('made') and card.get('feedback') and card.get('revised')):
+            continue
+        if (
+            p['route'][0] == p['route'][-1]
+            or p['energy'] < 50
+            or p['debt']
+            or p['plan']
+            or dinner.get('day') == game.day
+            and dinner.get('state') == 'accepted'
+            and name in (dinner['host'], dinner['guest'])
+        ):
+            continue
+        review = game.data['log'][int(card['revised'][1:]) - 1]
+        feedback = card['feedback']
+        if (
+            review.get('socialAction') != 'reviewed_pattern'
+            or review['day'] >= game.day
+            or review.get('because') != feedback['source']
+            or p['trust'].get(feedback['maker'], 48) < 48
+        ):
+            continue
+        if any(
+            m['tag'] in ('table_poster', 'table_hosted') and m['day'] >= game.day - 1 for m in p['memory']
+        ):
+            continue
+        profile = PROFILES[name]
+        room = '下层工具间' if profile['做法'] in ('编结', '留样', '量线') else '上层资料室'
+        if any(
+            t.get('sample') == card['made']
+            or t['day'] == game.day
+            and (t['place'] == room or t.get('board') == p['place'])
+            for t in tables
+        ):
+            continue
+        reason = f"我把关于{profile['对象']}的样卡补核过一次，想再找个不同岗位的人亲手试试。"
+        intent = game._event(
+            'decision', name, '', reason, place=p['place'], tableAction='organize', because=review['id']
+        )
+        game._remember(name, 'table_host_reason', reason, intent['id'])
+        subject = f"我带自己做的{SAMPLES[profile['做法']]}，想找人一起试试怎么记{profile['对象']}。"
+        post = game._post(name, f'今晚19:00在{room}碰头。{subject}愿意的可以带自己的小样来。', 'table_poster')
+        post.update(postedAt=p['place'], to=p['place'])
+        t = register(game, dict(day=game.day, place=room), post, subject)
+        t.update(host=name, sample=card['made'], board=p['place'])
+        p['heard'].append(post['id'])
+        game._remember(name, 'table_hosted', f"我在{p['place']}亲手贴上了邀请。{post['text']}", post['id'])
+        for reader in group:
+            if reader != name:
+                game._read_board(reader)
+        return
 
 
 def read_and_relay(game, name, poster):
@@ -52,13 +133,15 @@ def read_and_relay(game, name, poster):
     p = game.people[name]
     preference = ROOMS[table['place']]
     friends = [n for n in set(p['contacts']) | set(p['trust']) if n in game.people and n != name]
+    if table.get('host'):
+        friends = [n for n in friends if n != table['host'] and game.people[n]['place'] != p['place']]
     if not friends or p['energy'] < 42 or p['wish'] != preference and game._roll(name, '替晚桌带话') >= 25:
         return
     # A familiar person once met on the road or known by name; no access to their inbox.
     friend = max(friends, key=lambda n: (p['trust'].get(n, 48), p['contacts'].get(n, 0), n))
     if p['trust'].get(friend, 48) < 48:
         return
-    mail = game._letter(name, friend, '我刚在' + p['place'] + '看见市长贴的这张，你要去吗？' + poster['text'],
+    mail = game._letter(name, friend, '我刚在' + p['place'] + '看见' + poster['from'] + '贴的这张，你要去吗？' + poster['text'],
                         'table_invite', because=poster['id'])
     table['shared'][name] = mail['id']
 
@@ -68,7 +151,7 @@ def hours(game):
 
 
 def is_invitation(game, note, table, shared):
-    if note['tag'] == 'notice':
+    if note['tag'] in ('notice','table_hosted','table_poster'):
         return note['source'] == table['source']
     if note['tag'] == 'table_invite':
         return note['source'] in shared
@@ -89,6 +172,15 @@ def consider(game, name, table, note):
     source = game.data['log'][int(note['source'][1:]) - 1]
     floors = abs(p['route'][-1]['floor'] - position(name, table['place'])['floor'])
     interest = p['wish'] == ROOMS[table['place']]
+    host = table.get('host')
+    familiar = False
+    if host:
+        cfg = PROFILES[name]
+        advertised = PROFILES[host]['做法']
+        familiar = (p['trust'].get(host,0) >= 58 or p['contacts'].get(host,-5) >= game.day-3
+                    or (p['pursuit'].get('sample') or {}).get('maker') == host)
+        interest = (name == host or cfg['做法'] == advertised or
+                    cfg['做法'] in SAMPLE_MEDIA[advertised] and cfg['习惯'] in ('看样','互校') and bool(p['pursuit'].get('made')))
     dinner = game.data['dinner']
     has_date = bool(p['plan'] or (dinner and dinner['day'] == game.day and dinner['state'] == 'accepted'
                                   and name in (dinner['host'], dinner['guest'])))
@@ -99,9 +191,17 @@ def consider(game, name, table, note):
         return None, details, f"我还要{p['shift']}，这趟离不开。"
     if p['energy'] < 34:
         return None, details, f"我只剩{p['energy']}精力，走不动这一趟。"
+    if host:
+        details['knowsHost'] = familiar
+        if not interest and not familiar and (floors or has_date):
+            return None, details, f"我今晚没打算拿活去对这份{SAMPLES[advertised]}，跟{host}最近也没来往。"
     score = (p['energy'] - 40 + trust - 45 + 20 * interest - floors * 7
              - p['debt'] * 5 - 18 * has_date - game._roll(name, '晚桌' + table['place'], hour=19) // 2)
     facts = [f"我还有{p['energy']}精力"]
+    if name == host:
+        facts.append('这张桌是我自己约的')
+    elif familiar:
+        facts.append(f"我跟{host}有些交情")
     if floors:
         facts.append(f'从这里要跨{floors}层')
     if p['debt']:
@@ -139,6 +239,55 @@ def plan_departure(game):
     return groups
 
 
+def compare_samples(game, table, sheet, people):
+    host = table['host']
+    if host not in people:
+        return
+    listeners = [n for n in people if n != host]
+    if not listeners:
+        return
+    profile = PROFILES[host]
+    method = technique(host)
+    willing = []
+    for n in listeners:
+        q, cfg = game.people[n], PROFILES[n]
+        card = q['pursuit']
+        if cfg['做法'] not in SAMPLE_MEDIA[profile['做法']]:
+            continue
+        if not card.get('made') or card.get('tableTrial') or q['energy'] < 40 or q['debt'] > 1:
+            continue
+        prior = card.get('sample') or {}
+        if method in (technique(n), prior.get('technique')) or prior and not card.get('revised'):
+            continue
+        knows_host = host in q['trust'] or host in q['contacts']
+        if cfg['习惯'] == '自验' and not knows_host and cfg['做法'] != profile['做法']:
+            continue
+        willing.append((cfg['做法'] == profile['做法'], cfg['习惯'] == '看样', q['trust'].get(host, 48), n))
+    other = max(willing)[-1] if willing else listeners[0]
+    text = f"这是我自己做的{SAMPLES[profile['做法']]}，记的是{profile['对象']}。你看，我{method}。"
+    demo = game._talk(host, other, text, 'table_talk')
+    demo.update(
+        tableAction='account',
+        technique=method,
+        audience=people.copy(),
+        sheet=sheet['id'],
+        because=table['sample'],
+        backend='本地规则',
+    )
+    for n in listeners:
+        game.people[n]['contacts'][host] = game.day
+        if n != other:
+            game._remember(n, 'table_talk', f'{host}在桌上展示了自己的样品。{text}', demo['id'])
+    if not willing:
+        return
+    work = game.people[other]['pursuit']
+    text = f"我把你刚才做的那一步画在自己的纸上了，原样还给你。下个空班拿我的{SAMPLES[PROFILES[other]['做法']]}试一遍，再给你回信。"
+    slip = game._talk(other, host, text, 'table_trial')
+    slip.update(tableAction='take_sample', because=demo['id'], sheet=sheet['id'])
+    game.people[host]['contacts'][other] = game.day
+    work['tableTrial'] = dict(maker=host, source=slip['id'], day=game.day, technique=method)
+
+
 def meet(game, groups):
     for table in game.data['tables']:
         if table['source'] not in groups:
@@ -160,7 +309,9 @@ def meet(game, groups):
                             tableAction='sheet', because=table['source'], signers=list(people))
         for name in people:
             game._remember(name, 'table_sheet', sheet['text'], sheet['id'])
-        if len(people) >= 2:
+        if table.get('host'):
+            compare_samples(game,table,sheet,people)
+        elif len(people) >= 2:
             share_experience(game, people, sheet, table.get('agenda', game.data['log'][int(table['source'][1:])-1]['text']))
         carriers = [n for n in people if game.people[n]['trust'].get('市长', 50) >= 40
                     and ('书面' in game.people[n]['priority'] or game._roll(n, '送晚桌回条') < 22)]
@@ -170,11 +321,60 @@ def meet(game, groups):
                          + '、'.join(people) + '。', 'table_receipt', because=sheet['id'])
 
 
+def trial_answer(game, person, question):
+    # “昨天晚桌拿的样纸，后来试过吗” dates the handoff. A later test or
+    # letter still belongs to that paper, even when it took another shift.
+    parts = re.split(r'晚桌|碰头|聚会|碰面会', question, maxsplit=1)
+    table_day = requested_day(parts[0], game.day)
+    work_day = requested_day(parts[-1], game.day)
+    named = {n for n in game.people if n in question}
+    prefix = {
+        'table_trial_used': '我亲手试过。',
+        'table_trial_reply': '我收到的是对方的试用回信。',
+        'table_trial': '我当时记下的是取样和试用约定。',
+    }
+
+    def event(source):
+        return game.data['log'][int(source[1:]) - 1]
+
+    for note in reversed(person['memory']):
+        if note['tag'] not in prefix:
+            continue
+        item = event(note['source'])
+        if note['tag'] == 'table_trial_reply':
+            item = event(item['because'])
+        work = item
+        slip = event(work['because']) if work.get('tableAction') == 'use_sample' else work
+        if not named.issubset({slip['from'], slip['to']}):
+            continue
+        if table_day is not None and slip['day'] != table_day:
+            continue
+        if work_day is not None and work['day'] != work_day:
+            continue
+        return prefix[note['tag']] + note['text'], note['source']
+    return '关于这张样纸，我没有本人取样、实际试用或收到试用回信的记录。', None
+
+
 def query(game, person, question):
     if not re.search(r'碰头|晚桌|聚会|碰面会', question) or not re.search(r'[?？]|有谁|哪些人|谁来|谁去|去了没|谁告诉|说了什么', question):
         return None
     day = requested_day(question, game.day)
     notes = [m for m in person['memory'] if day is None or m['day'] == day]
+    if re.search(r'为什么.*(?:召集|组|办|贴)|为何.*(?:召集|组|办|贴)', question):
+        named = {n for n in game.people if n in question}
+        prior = next((m for m in reversed(notes) if m['tag']=='table_host_reason'
+                      and (not named or game.data['log'][int(m['source'][1:])-1]['from'] in named)),None)
+        if prior:
+            return prior['text'],prior['source']
+        for table in reversed(game.data['tables']):
+            if not table.get('host') or named and table['host'] not in named or day is not None and table['day'] != day:
+                continue
+            known = evidence(game, person, table)
+            if known:
+                return f"我自己记到的是这张邀请。{shorten(known['text'],124)}对方私下怎么想，我没有亲历。", known['source']
+        return '我自己没有办这桌或收到那张邀请的记录。', None
+    if re.search(r'样纸|纸样|小样|样卡|样品|照样|拿样|晚桌带回',question) and re.search(r'试|样纸|纸样|照样|拿样|用|照着',question):
+        return trial_answer(game,person,question)
     if re.search(r'为什么|为何|怎么选|什么原因|怎么没去', question):
         room = next((r for r in ROOMS if r in question), None)
         options = []
@@ -208,17 +408,19 @@ def query(game, person, question):
         def describe(note):
             original = game.data['log'][int(note['source'][1:]) - 1]
             moment = f"第{note['day']}天{note['time']}"
-            if note['tag'] == 'notice':
+            if note['tag'] == 'table_hosted':
+                return moment + '是我自己到板前贴的邀请。'
+            if note['tag'] in ('notice','table_poster'):
                 return moment + '我亲眼读的。' + shorten(note['text'], 120)
             if note['tag'] == 'table_invite':
                 return moment + '是' + original['from'] + '写私信告诉我的。'
             return moment + '是' + original['from'] + '当面转述的。'
         first = known[0]
         reply = describe(first)
-        direct = next((n for n in known if n['tag'] == 'notice'), None)
+        direct = next((n for n in known if n['tag'] in ('notice','table_poster','table_hosted')), None)
         if direct and direct is not first:
             reply += '后来' + describe(direct)
-        elif first['tag'] != 'notice' and not direct:
+        elif not direct:
             reply += '我自己没有读过板上那张。'
         return reply, first['source']
     discussion = re.search(r'谈|说了什么|聊|讨论|讲了', question)
