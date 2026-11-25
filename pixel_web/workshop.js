@@ -70,11 +70,9 @@ export function paintLampRack(g, x, y, width, lamps) {
   };
 }
 
-export function paintBenchLamps(g, site, tile, lamps) {
+export function paintBenchLamps(g, x, y, lamps) {
   // The mechanic stands at the west end. The lamp sits on the clear end
   // of the bench, away from a resident’s head and activity marker.
-  const x = (site.x + 1) * tile + 4,
-    y = (site.y - 1) * tile + 1;
   const width = Math.max(22, Math.min(32, lamps.length * 15 + 7));
   g.r(x - 13, y + 17, width + 13, 5, "#334335");
   g.r(x + 1, y + 1, width - 2, 16, "#354539");

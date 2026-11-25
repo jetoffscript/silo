@@ -17,6 +17,7 @@ import webbrowser
 from http_model import ChatEndpoint
 from inference import load_responder
 from pixel_game import ROOT, Shift, ROSTER
+from pixel_space import MAP_VERSION
 from pixel_perspective import mayor_view
 from pixel_mail import compose
 from pixel_campaign import Campaign
@@ -71,7 +72,8 @@ class Session:
         self.live_model = not offline
         self.model = Residents(endpoint) if self.live_model else None
         self.model_label = "模型 API · " + endpoint.model if endpoint else "本机模型"
-        self.world = Shift(2010, self.model) if self.live_model else Campaign(18, opening='routine')
+        self.world = (Shift(2010, self.model, map_version=MAP_VERSION) if self.live_model
+                      else Campaign(18, opening='routine', map_version=MAP_VERSION))
         self.rev = 0
         self.last = None
         self.perspective = "observer"
@@ -161,6 +163,10 @@ class Session:
             if value not in ('observer', 'mayor'):
                 raise ValueError('请选择旁听或市长视角。')
             self.perspective = value
+        elif kind == 'retry' and isinstance(self.world, Campaign):
+            last = self.world.data
+            opening = 'rupture' if last['damage'] is not None else 'routine'
+            self.world = self.attach_residents(Campaign(last['seed'], opening=opening, map_version=last['mapVersion']))
         elif kind=='new':
             seed=cmd.get('seed')
             if seed is None or seed=='':
@@ -168,11 +174,11 @@ class Session:
             if type(seed)!=int or not 0<=seed<2**32:
                 raise ValueError('种子须为 0 至 4294967295 的整数。')
             if cmd.get('mode')=='campaign':
-                self.world = self.attach_residents(Campaign(seed, opening=cmd.get('opening', 'seed')))
+                self.world = self.attach_residents(Campaign(seed, opening=cmd.get('opening', 'seed'), map_version=MAP_VERSION))
             elif cmd.get('mode')=='shift':
                 if not self.live_model:
                     raise ValueError('首班排班需要本机模型。十天任期可以直接游玩。')
-                self.world=Shift(seed,self.model)
+                self.world=Shift(seed,self.model,map_version=MAP_VERSION)
             else:
                 raise ValueError('未知开局。')
         elif kind=='save':

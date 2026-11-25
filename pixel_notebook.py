@@ -1,5 +1,6 @@
 """Read a single resident's own records, preserving when and how each arrived."""
 from pixel_campaign import Campaign
+from pixel_pursuits import aim
 
 
 def resident_notebook(world, name):
@@ -24,7 +25,8 @@ def resident_notebook(world, name):
             if note['source'] in decisions:
                 entries[-1]['decision'] = decisions[note['source']]
         entries.sort(key=lambda row: (row['day'], row['time']), reverse=True)
-        priority, energy, debt = person['priority'], person['energy'], person['debt']
+        priority = person['priority'].rstrip('。') + '。我想' + aim(name) + '。'
+        energy, debt = person['energy'], person['debt']
     else:
         person = world.game.world.people[name]
         entries = []

@@ -47,7 +47,17 @@ export function lightLayer(level, width, height, phase) {
     const dining = site.name === "中层食堂",
       rest = site.name === "下层休息室";
     if (!dining && !rest) continue;
-    const [x, y, w, h] = roomBounds(site, level.tiles);
+    const room = level.surfaces?.find(
+      (s) =>
+        s.kind === (dining ? "kitchen" : "linoleum") &&
+        s.x <= site.x &&
+        site.x < s.x + s.w &&
+        s.y <= site.y &&
+        site.y < s.y + s.h,
+    );
+    const [x, y, w, h] = room
+      ? [room.x, room.y, room.w, room.h].map((n) => n * TILE)
+      : roomBounds(site, level.tiles);
     g.c.save();
     g.c.beginPath();
     g.c.rect(x, y, w, h);
@@ -85,8 +95,12 @@ export function lightLayer(level, width, height, phase) {
     Array.from(row).forEach((tile, x) => {
       if (tile !== "+") return;
       for (const offset of [1, 17]) {
-        g.r(x * TILE + offset, y * TILE + 9, 2, 4, "#b0d5b2");
-        g.r(x * TILE + offset, y * TILE + 10, 2, 1, "#d2e1ba");
+        const sideDoor =
+          level.fixtures && row[x - 1] !== "#" && row[x + 1] !== "#";
+        const lx = x * TILE + (sideDoor ? 9 : offset);
+        const ly = y * TILE + (sideDoor ? offset : 9);
+        g.r(lx, ly, sideDoor ? 4 : 2, sideDoor ? 2 : 4, "#b0d5b2");
+        g.r(lx, ly, 2, 1, "#d2e1ba");
       }
     });
   });

@@ -254,16 +254,26 @@ export class SiloMap {
     }
     return Math.max(0, t / this.ms);
   }
+  restoreFloorView(f) {
+    const scroll = this.canvas.parentElement.parentElement;
+    if (scroll.scrollWidth <= scroll.clientWidth) return;
+    const previous = this.floorViews.get(f);
+    if (previous !== undefined) {
+      scroll.scrollLeft = previous * scroll.scrollWidth;
+      return;
+    }
+    const level = this.mapData.floors.find(level => level.floor === f);
+    const kind = {1:"engine-pit", 2:"reservoir", 3:"archive-stack"}[f];
+    const landmark = level.fixtures?.find(object => object.kind === kind);
+    scroll.scrollLeft = landmark ? (landmark.x + landmark.w / 2) / this.width * scroll.scrollWidth - scroll.clientWidth / 2 : 0;
+  }
   setFloor(f, manual = false) {
     if (!this.frames.has(f)) return;
-    const scroll = this.canvas.parentElement.parentElement;
-    if (manual && this.floor !== f && scroll.scrollWidth > scroll.clientWidth) {
-      this.floorViews.set(this.floor, scroll.scrollLeft / scroll.scrollWidth);
-      const level = this.mapData.floors.find(level => level.floor === f);
-      const landmark = level.fixtures?.find(o => o.kind === ({1:"engine-pit",2:"reservoir",3:"archive-stack"})[f]);
-      const previous = this.floorViews.get(f);
-      scroll.scrollLeft = previous !== undefined ? previous * scroll.scrollWidth :
-        landmark ? (landmark.x + landmark.w / 2) / this.width * scroll.scrollWidth - scroll.clientWidth / 2 : 0;
+    if (manual && this.floor !== f) {
+      const scroll = this.canvas.parentElement.parentElement;
+      if (scroll.scrollWidth > scroll.clientWidth)
+        this.floorViews.set(this.floor, scroll.scrollLeft / scroll.scrollWidth);
+      this.restoreFloorView(f);
     }
     this.floor = f;
     for (const b of this.tabs.children)
@@ -365,6 +375,7 @@ export class SiloMap {
       this.tabs.append(b);
     }
     this.setFloor(this.floor);
+    this.restoreFloorView(this.floor);
   }
   update(people, reset, map, stamp, fast = false) {
     this.setMap(map);
@@ -385,6 +396,7 @@ export class SiloMap {
       this.replay = false;
       this.end = 0;
       this.setFloor(2);
+      this.restoreFloorView(2);
     }
     if (changed) {
       this.worldTick = stamp;

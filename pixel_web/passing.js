@@ -11,7 +11,7 @@ function clearStep(a, b, landings) {
     level.tiles[y]?.[x] === "." && !level.blocked.has(x + "," + y);
   for (const p of [a, b]) {
     if (
-      Math.abs(p.y - level.row) > 1 ||
+      (!level.openPlan && Math.abs(p.y - level.row) > 1) ||
       !open(p.x, p.y) ||
       !open(p.x + dy, p.y - dx) ||
       !open(p.x - dy, p.y + dx)
@@ -42,6 +42,7 @@ export function planPassing(routes, map) {
       level.floor,
       {
         tiles: level.tiles,
+        openPlan: Boolean(level.fixtures),
         row: level.tiles.findIndex((row) => row.includes("=")),
         blocked: new Set((level.obstacles || []).map(([x, y]) => x + "," + y)),
       },

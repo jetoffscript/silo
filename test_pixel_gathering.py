@@ -143,3 +143,21 @@ class OpenTables(unittest.TestCase):
         self.assertEqual(actions.count('choice'),2)
         self.assertNotIn('account', actions)
         self.assertNotIn('response', actions)
+
+    def test_can_ask_about_a_choice_that_was_recorded_before_the_walk(self):
+        g = Campaign(8)
+        post(g)
+        until(g,1,19)
+        rows = [e for e in g.data['log'] if e.get('tableAction') == 'attendance_choice']
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertIn(row['because'], [m['source'] for m in g.people[row['from']]['memory']])
+            self.assertIn('出发前',row['text'])
+            self.assertIn('energy',row['considered'])
+        missed = next(e for e in rows if not e['attending'])
+        name = missed['from']
+        g.act(dict(type='letter',to=name,text='你为什么没去今天的碰头？'))
+        g.act(dict(type='advance'))
+        reply = g.snapshot()['inbox'][-1]
+        self.assertEqual(reply.get('because'),missed['id'])
+        self.assertIn(missed['text'],reply['text'])

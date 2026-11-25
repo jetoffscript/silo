@@ -84,43 +84,73 @@ def evidence(game, person, table):
     return next((n for n in reversed(person['memory']) if is_invitation(game, n, table, shared)), None)
 
 
-def inclination(game, name, table, note):
+def consider(game, name, table, note):
     p = game.people[name]
-    if p['shift'] in ON_DUTY or p['energy'] < 34:
-        return None
     source = game.data['log'][int(note['source'][1:]) - 1]
-    sender = source['from']
-    floor = position(name, table['place'])['floor']
-    travel = abs(p['route'][-1]['floor'] - floor) * 7
-    appetite = 20 if p['wish'] == ROOMS[table['place']] else 0
+    floors = abs(p['route'][-1]['floor'] - position(name, table['place'])['floor'])
+    interest = p['wish'] == ROOMS[table['place']]
     dinner = game.data['dinner']
-    has_date = p['plan'] or (dinner and dinner['day'] == game.day and dinner['state'] == 'accepted'
-                             and name in (dinner['host'], dinner['guest']))
-    return (p['energy'] - 40 + (p['trust'].get(sender, 48) - 45) + appetite - travel
-            - p['debt'] * 5 - (18 if has_date else 0) - game._roll(name, '晚桌' + table['place']) // 2)
+    has_date = bool(p['plan'] or (dinner and dinner['day'] == game.day and dinner['state'] == 'accepted'
+                                  and name in (dinner['host'], dinner['guest'])))
+    trust = p['trust'].get(source['from'], 48)
+    details = dict(place=p['place'], shift=p['shift'], energy=p['energy'], debt=p['debt'], floors=floors,
+                   trust=trust, otherPlans=has_date, personalInterest=interest)
+    if p['shift'] in ON_DUTY:
+        return None, details, f"我还要{p['shift']}，这趟离不开。"
+    if p['energy'] < 34:
+        return None, details, f"我只剩{p['energy']}精力，走不动这一趟。"
+    score = (p['energy'] - 40 + trust - 45 + 20 * interest - floors * 7
+             - p['debt'] * 5 - 18 * has_date - game._roll(name, '晚桌' + table['place'], hour=19) // 2)
+    facts = [f"我还有{p['energy']}精力"]
+    if floors:
+        facts.append(f'从这里要跨{floors}层')
+    if p['debt']:
+        facts.append(f"欠休簿上还有{p['debt']}班")
+    if has_date:
+        facts.append('今晚还约了别人')
+    if interest:
+        facts.append('也正想去这张桌边坐坐')
+    return score, details, '，'.join(facts) + '。'
 
 
-def meet(game):
+def plan_departure(game):
     active = [t for t in game.data['tables'] if t['day'] == game.day and not t['finished']]
-    if not active:
-        return
     groups = {t['source']: [] for t in active}
-    for name, p in game.people.items():
-        candidates = []
-        for t in active:
-            note = evidence(game, p, t)
-            score = inclination(game, name, t, note) if note else None
-            if score is not None and score >= 0:
-                candidates.append((score, t['source'], t, note))
-        if not candidates:
+    if not active:
+        return groups
+    for name, person in game.people.items():
+        options = []
+        for table in active:
+            note = evidence(game, person, table)
+            if note:
+                score, inputs, reason = consider(game, name, table, note)
+                options.append((score, table, note, inputs, reason))
+        eligible = [(score, t['source']) for score, t, *_ in options if score is not None and score >= 0]
+        winner = max(eligible)[1] if eligible else None
+        for score, table, note, inputs, reason in options:
+            attending = table['source'] == winner
+            if attending:
+                groups[winner].append((name, note['source']))
+            decision = '我打算赴约。' if attending else ('我选了另一桌。' if winner else '这次我不去。')
+            text = f"出发前我在{inputs['place']}。{reason}{decision}"
+            proof = game._event('decision', name, '', text, place=inputs['place'], tableAction='attendance_choice',
+                                because=note['source'], considered=inputs, attending=attending, posting=table['source'])
+            game._remember(name, 'table_departure', text, proof['id'])
+    return groups
+
+
+def meet(game, groups):
+    for table in game.data['tables']:
+        if table['source'] not in groups:
             continue
-        _, source, table, note = max(candidates, key=lambda c: (c[0], c[1]))
-        game._move(name, table['place'], '下班来赴公开碰头')
-        proof = game._action(name, f"到{table['place']}赴约，在桌边签下自己的名字。", 'table_arrival')
-        proof.update(tableAction='arrive', because=note['source'], posting=source)
-        groups[source].append(name)
-    for table in active:
-        people = groups[table['source']]
+        people = []
+        for name, source in groups[table['source']]:
+            if game.people[name]['shift'] in ON_DUTY:
+                continue
+            game._move(name, table['place'], '下班来赴公开碰头')
+            proof = game._action(name, f"到{table['place']}赴约，在桌边签下自己的名字。", 'table_arrival')
+            proof.update(tableAction='arrive', because=source, posting=table['source'])
+            people.append(name)
         table['finished'] = True
         if not people:
             continue
@@ -145,6 +175,18 @@ def query(game, person, question):
         return None
     day = requested_day(question, game.day)
     notes = [m for m in person['memory'] if day is None or m['day'] == day]
+    if re.search(r'为什么|为何|怎么选|什么原因|怎么没去', question):
+        room = next((r for r in ROOMS if r in question), None)
+        options = []
+        for note in notes:
+            if note['tag'] == 'table_departure':
+                event = game.data['log'][int(note['source'][1:]) - 1]
+                table = next(t for t in game.data['tables'] if t['source'] == event['posting'])
+                if not room or room == table['place']:
+                    options.append(note)
+        if options:
+            latest = options[-1]
+            return latest['text'], latest['source']
     asking_source = re.search(r'谁(?:告诉|邀请|捎话|转告)|亲眼(?:看|读)|听谁|托话|怎么知道|在哪.*(?:看见|读到)|通告.*(?:怎么说|写了什么)', question)
     if asking_source:
         candidates = []
@@ -202,5 +244,5 @@ def query(game, person, question):
             or m['tag'] == 'notice' and any(t['source'] == m['source'] for t in game.data['tables'])]
     if seen:
         note = seen[-1]
-        return '我记得这张邀请：' + shorten(note['text'], 120) + '。我手里没有你问的那段现场记录。', note['source']
+        return '我记得这张邀请：' + shorten(note['text'], 120).rstrip('。！？!?') + '。我手里没有你问的那段现场记录。', note['source']
     return '我自己的簿子里没有这张晚桌的现场记录。', None

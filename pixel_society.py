@@ -3,6 +3,7 @@ import re
 
 from memory import shorten, terms
 from pixel_equipment import store_finished_lamp
+import pixel_pursuits
 from world import ROSTER
 
 
@@ -51,6 +52,7 @@ def initialize(name, p):
         p['grievance'] = 0
         for m in p['memory']:
             remember_feeling(p, m['tag'])
+    pixel_pursuits.initialize(name, p)
 
 
 def remember_feeling(person, tag):
@@ -610,6 +612,8 @@ def personal_answer(name, p, text, day, hour, question_source=None):
     mail = received_letter(name, p, text, day, question_source)
     if mail is not None:
         return mail
+    if re.search(r'样卡|小样|爱好|自己的兴趣|午休.*(?:琢磨|想学|练什么)|业余|心愿|最想学',text):
+        return pixel_pursuits.answer(name, p, text)
     relationship = relationship_answer(name, p, text, day, hour)
     if relationship is not None:
         return relationship
@@ -649,8 +653,7 @@ def personal_answer(name, p, text, day, hour, question_source=None):
             ]
             m = notes[-1] if notes else None
             return f"我还要在{p['place']}值这班。我{WISHES[p['wish']][0]}，得等下班。", m['source'] if m else None
-        nextwish = '已经和人做过一回了，还没另约下一次。' if p['wish_progress'] else '还没跟人定下时间。'
-        return f"我是{ROSTER[name]['岗位']}。我{WISHES[p['wish']][0]}，{nextwish}", None
+        return pixel_pursuits.answer(name, p)
     if re.search(r'谁替|谁帮|哪位.*替|上次.*补休|上次.*代班|最近.*帮', text):
         relevant = [m for m in history if m['tag'] in ('cover', 'paid')]
         if relevant:

@@ -33,6 +33,7 @@ const dialog = $("dialog"),
   conn = $("connection");
 const types = {
   action: ["现场动作", "action"],
+  decision: ["个人决定", "log"],
   talk: ["当面交谈", "talk"],
   report: ["送达报告", "file"],
   letter: ["私信", "mail"],
@@ -168,7 +169,7 @@ async function act(cmd, opts = {}) {
     }
     conn.hidden = true;
     if (opts.close && dialog.open) dialog.close();
-    apply(data, cmd.type === "new" || cmd.type === "load");
+    apply(data, ["new", "load", "retry"].includes(cmd.type));
     if (opts.message) toast(opts.message);
     ok = true;
   } catch (e) {
@@ -382,7 +383,7 @@ function showOutcome() {
   const actions = el("div", "dialog-actions");
   actions.append(
     button("同一开局再试", "secondary", () =>
-      act({type: "new", mode: state.mode, seed: state.seed, opening: state.opening}, {close: true, message: "同一种子的第一天已打开。"})
+      act({type: "retry"}, {close: true, message: "同一开局的第一天已打开。"})
     ),
     button("查看值班记录", "secondary", () => {
       dialog.close();
@@ -673,7 +674,7 @@ function followed(e) {
       : String(v || "")
           .split(/[、，,；;]/)
           .map((s) => s.trim());
-  return list(e.from).includes(selected) || list(e.to).includes(selected);
+  return [e.from, e.to, e.audience, e.signers].some((group) => list(group).includes(selected));
 }
 function drawRecords() {
   const tabs = $("tabs");

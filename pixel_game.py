@@ -6,7 +6,7 @@ from pathlib import Path
 from checkpoint import restore_data, snapshot
 from game import Game
 from world import ROSTER
-from pixel_space import MAP_VERSION, arrive, layout, route
+from pixel_space import CONTROL_MAP_VERSION, arrive, layout, route
 from term import DURATIONS, ONE, THREE
 from council import PILOT
 import re
@@ -18,7 +18,7 @@ BASE = ROOT / 'examples/排班期限/排班前.save.json'
 
 
 class Shift:
-    def __init__(self, seed, responder, saved=None):
+    def __init__(self, seed, responder, saved=None, *, map_version=CONTROL_MAP_VERSION):
         self.log = io.StringIO()
         self.game = Game(responder, self.log)
         restore_data(self.game, saved['game'] if saved else json.loads(BASE.read_text()))
@@ -26,7 +26,7 @@ class Shift:
         self.events = saved['events'] if saved else []
         self.readers = saved['readers'] if saved else {}
         self.routes = saved.get('routes', {}) if saved else {}
-        self.map_version = saved.get('mapVersion', 1) if saved else MAP_VERSION
+        self.map_version = saved.get('mapVersion', 1) if saved else map_version
         self.positions = {}
         for name, resident in self.game.world.people.items():
             path = self.routes.get(name)

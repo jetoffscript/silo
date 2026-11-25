@@ -32,9 +32,23 @@ def related(notes, agenda, day):
 
 
 def select_account(game, speaker, agenda, choices, sheet, previous):
-    labels = {'读出' + note['source']: note for note in choices}
+    titles = {'agreement':'我读过的借班约定', 'dry':'我记下的水位', 'worked':'我的到岗记录',
+              'overtime':'我欠下的轮休', 'paid':'我领到的补休', 'repair':'我验过的工单',
+              'received_key':'我接钥匙的记录', 'cover':'我的替班签收', 'filter_done':'我清滤后的读数',
+              'shared_tool':'我签的灯架条', 'tool_check':'我查过的灯架', 'tool_pickup':'我的取灯记录',
+              'broken':'我没等到的安排', 'clean':'我的清渠记录'}
+    labels = {}
+    for note in choices:
+        label = '念出' + titles[note['tag']]
+        if label in labels:
+            label += f"（第{note['day']}天{note['time']}，{note['source']}）"
+        labels[label] = note
     unknown, listen = '说明我没有核实', '先听别人说'
-    options = sorted([*labels, unknown, listen], key=lambda s: (game._roll(speaker, sheet['id'] + s), s))
+    def menu_key(label):
+        # A clearer label for the same record must not move its menu position.
+        key = '读出' + labels[label]['source'] if label in labels else label
+        return game._roll(speaker, sheet['id'] + key), key
+    options = sorted([*labels, unknown, listen], key=menu_key)
     fallback = next(iter(labels), unknown)
     p = game.people[speaker]
     payload = {'本人':speaker, '岗位':ROSTER[speaker]['岗位'], '侧重':p['priority'], '地点':p['place'],

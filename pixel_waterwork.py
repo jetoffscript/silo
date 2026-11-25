@@ -50,11 +50,19 @@ def has_formal_crew(game, include_finished=False):
 def work(game):
     """Return inflow for the caller's meter reading. Only actual on-site workers pay."""
     crew, absent, cost, added = crew_plan(game)
-    if crew and any(r.get('kind') == 'filter' and r['due'] == game.day and r['status'] == 'done'
-                    and r.get('startHour',18)+1 == game.hour for r in game.data['relief']):
+    if crew and any(
+        r.get('kind') == 'filter'
+        and r['due'] == game.day
+        and r['status'] == 'done'
+        and r.get('startHour', 18) + 1 == game.hour
+        for r in game.data['relief']
+    ):
         crew, absent, cost, added = [], ['这一班的渠口已经由短班复测'], 0, 0
     work_ids = {}
-    order = next((e for e in reversed(game.data['log']) if e['day']==game.day and e.get('supportOrder')=='water'),None)
+    order = next(
+        (e for e in reversed(game.data['log']) if e['day'] == game.day and e.get('supportOrder') == 'water'),
+        None,
+    )
     # Midday the gatekeeper reaches the valve first. Retain the existing walking order.
     arrival_order = reversed(crew) if game.hour < 18 else iter(crew)
     for name in arrival_order:

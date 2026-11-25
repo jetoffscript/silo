@@ -6,6 +6,7 @@ import {
   paintLampRack,
   paintBenchLamps,
 } from "./workshop.js";
+import { paintArchitecture, paintFlumeWater } from "./architecture.js";
 import { painter, random } from "./sprites.js";
 import {
   shaftWorkshop,
@@ -493,6 +494,21 @@ export function buildFloor(data, width, height) {
     p = schemes[data.floor],
     tiles = data.tiles,
     signs = [];
+  if (data.fixtures) {
+    const signs = paintArchitecture(g, data, TILE, {
+      stair,
+      scheme: p,
+      bed,
+      box,
+      desk,
+      bench,
+      paper,
+      pipe,
+      gauge,
+      pressureVessel,
+    });
+    return { canvas, signs };
+  }
   const rng = random(2249 + data.floor);
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++)
@@ -972,9 +988,7 @@ function sharedSpace(g, data) {
   ];
 }
 // A gauge and a wetted reservoir wall share the observable six-step reading.
-export function paintReservoir(g, level) {
-  const x = 13 * TILE + 3,
-    y = 25;
+export function paintReservoir(g, level, x = 13 * TILE + 3, y = 25) {
   block(g, x, y, 52, 66, "#899e8b", "#44594b");
   const innerX = x + 4,
     innerY = y + 4,
@@ -1075,8 +1089,19 @@ export function environmentLayer(data, width, height, env) {
     objects = [];
   if (data.floor === 1) {
     const lamps = publicLamps(env);
+    const rail = data.fixtures?.find((f) => f.kind === "lamp-rack");
     const tools = data.sites.find((s) => s.name === "机械部工具间");
-    if (tools) {
+    if (rail) {
+      objects.push(
+        paintLampRack(
+          g,
+          rail.x * TILE + 3,
+          rail.y * TILE + 3,
+          rail.w * TILE - 6,
+          lamps,
+        ),
+      );
+    } else if (tools) {
       const room = roomAt(tools, data.tiles);
       const width = (room.right - room.left + 1) * TILE - 12;
       objects.push(
@@ -1091,12 +1116,26 @@ export function environmentLayer(data, width, height, env) {
     }
     const bench = data.sites.find((s) => s.name === lampBench);
     const onBench = lamps.filter((lamp) => lamp.place === lampBench);
-    if (bench && onBench.length)
-      objects.push(paintBenchLamps(g, bench, TILE, onBench));
+    if (bench && onBench.length) {
+      const worktable = data.fixtures?.find((f) => f.kind === "workbench");
+      const x = worktable
+        ? (worktable.x + worktable.w - 2) * TILE + 4
+        : (bench.x + 1) * TILE + 4;
+      const y = worktable ? worktable.y * TILE + 5 : (bench.y - 1) * TILE + 1;
+      objects.push(paintBenchLamps(g, x, y, onBench));
+    }
   }
+  const boardFixture = data.fixtures?.find((f) => f.kind === "board");
   if (!env) {
     const site = data.sites.find((s) => s.name.endsWith("换班板"));
-    if (site) board(g, site.x * TILE - 2, (site.y - 1) * TILE + 4);
+    if (boardFixture)
+      bulletin(
+        g,
+        "routine",
+        boardFixture.x * TILE + 5,
+        boardFixture.y * TILE + 2,
+      );
+    else if (site) board(g, site.x * TILE - 2, (site.y - 1) * TILE + 4);
     return { canvas, objects };
   }
   if (
@@ -1105,11 +1144,16 @@ export function environmentLayer(data, width, height, env) {
     env.water >= 0 &&
     env.water <= 6
   ) {
-    paintReservoir(g, env.water);
+    for (const flume of (data.fixtures || []).filter((f) => f.kind === "flume"))
+      paintFlumeWater(g, flume, TILE, env.water);
+    const basin = data.fixtures?.find((f) => f.kind === "reservoir");
+    const x = basin ? basin.x * TILE + 4 : 13 * TILE + 3;
+    const y = basin ? basin.y * TILE + 4 : 25;
+    paintReservoir(g, env.water, x, y);
     objects.push({
       kind: "water",
-      x: 13 * TILE + 3,
-      y: 25,
+      x,
+      y,
       w: 52,
       h: 66,
       label: "查看明渠水尺，" + env.water + " / 6 格",
@@ -1120,8 +1164,8 @@ export function environmentLayer(data, width, height, env) {
     site &&
     ["routine", "petition", "resolution", "takeover"].includes(env.board)
   ) {
-    const x = site.x * TILE,
-      y = (site.y - 2) * TILE - 3;
+    const x = boardFixture ? boardFixture.x * TILE + 5 : site.x * TILE,
+      y = boardFixture ? boardFixture.y * TILE + 2 : (site.y - 2) * TILE - 3;
 
     bulletin(g, env.board, x, y);
     const label = {

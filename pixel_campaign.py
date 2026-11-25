@@ -6,9 +6,11 @@ import re
 from pixel_bulletin import bulletin_answer
 import pixel_delegation
 import pixel_gathering
+from pixel_promises import commitments
 from pixel_mail import physical_request
 from pixel_equipment import inspect_with_lamp
 import pixel_waterwork
+import pixel_pursuits
 from pixel_filter import request_filter_shift, start_filter_shift, finish_filter_shift, shift_hours
 from pixel_space import CONTROL_MAP_VERSION, arrive, layout, route, encounters
 from pixel_society import (
@@ -191,8 +193,8 @@ class Campaign:
     def hour(self):
         return self.data['hour']
 
-    def _roll(self, name, purpose):
-        bits = f"{self.data['seed']}/{self.day}/{self.hour}/{name}/{purpose}".encode()
+    def _roll(self, name, purpose, *, hour=None):
+        bits = f"{self.data['seed']}/{self.day}/{self.hour if hour is None else hour}/{name}/{purpose}".encode()
         return int.from_bytes(blake2b(bits, digest_size=4).digest(), 'big') % 100
 
     def _event(self, kind, sender, target, text, **extra):
@@ -318,6 +320,7 @@ class Campaign:
             self._move(n, ROSTER[n]['地点'], f"在岗，清点{ROSTER[n]['岗位']}的交班记录")
             if self.day > 1:
                 p['energy'] = min(94, p['energy'] + (8 if p['debt'] else 15))
+                pixel_pursuits.before_work(self, n)
         self._letter(inspector, MAYOR, f"今天要验收{job}。连同旧件共{d['backlog']}件，晚间苗床要用{demand}格水。")
         if self.day == 1:
             self._post('三部门代表', '三层约定：检修可以借调一班，晚班归原岗。续借要记轮休；泵房和水渠各留一把市政钥匙。', 'agreement')
@@ -386,25 +389,8 @@ class Campaign:
             self._post(MAYOR, f'今日两名替班员的支援单已改为“{offered[key]}”。', 'order')['supportOrder'] = key
 
     def _promise(self, text, source, private=None):
-        # 限定可验收的正面承诺。问句、转述及条件句仍保留为原文。
-        if re.search(r'[？?「“]|如果|不|暂缓|能否|可否|听说', text):
-            return
-        when = re.search(r'今天|今日|明天|明日|第(\d{1,2})天', text)
-        if not when:
-            return
-        if re.search(r'补休|轮休|还休', text):
-            kind = 'rest'
-        elif re.search(r'归建|回原岗|归原岗|恢复原班', text):
-            kind = 'return'
-        else:
-            return
-        due = int(when[1]) if when[1] else self.day + int(when[0] in ('明天', '明日'))
-        if self.day <= due <= 10:
-            subjects = [n for n in self.people if n in text]
-            if not subjects and private and '你' in text:
-                subjects = [private]
-            for n in subjects:
-                self.data['pledges'].append({'to': n, 'source': source, 'due': due, 'text': text, 'kind': kind})
+        for name, due, kind in commitments(text, self.day, self.people, private):
+            self.data['pledges'].append(dict(to=name, source=source, due=due, text=text, kind=kind))
 
     def _reply(self):
         # Replies are delivered at the next clock node. They consume only the recipient's perspective.
@@ -517,6 +503,7 @@ class Campaign:
                 groups.setdefault(room, []).append(n)
             elif n not in d['site_crew']:
                 self._move(n, ROSTER[n]['地点'], '留守岗位，吃自带的饭')
+                pixel_pursuits.home_break(self, n)
         if teaching:
             d['training'] += 1
             if d['support'] == 'teach':
@@ -544,6 +531,8 @@ class Campaign:
             else:
                 continue
             self.people[b]['trust'][a] = min(100, self.people[b]['trust'].get(a, 48) + 2)
+        for group in groups.values():
+            pixel_pursuits.share_at_board(self, group)
 
     def _water_round(self):
         d = self.data
@@ -747,14 +736,15 @@ class Campaign:
 
     def _honor_pledges(self):
         d = self.data
+        all_seen = {}
         for v in d['pledges']:
             if v['due'] != self.day:
                 continue
             n = v['to']
+            if any(m['source'] == v['source'] for m in self.people[n]['memory']):
+                all_seen[(n, v['kind'])] = v
+        for (n, kind), v in all_seen.items():
             p = self.people[n]
-            # 允诺对象须真的读过原话，自己的交班已经产生。他人转述不等于看过原件。
-            if not any(m['source'] == v['source'] for m in p['memory']):
-                continue
             if v['kind'] == 'rest':
                 kept = n in d['rested']
                 answer = '替班人今天到了。我把这班还休勾掉了。' if kept else '今天交班却没人替我。下次能把人名也填上吗？'
@@ -766,8 +756,11 @@ class Campaign:
                     answer = '交班时我仍留在借调台。请核对今天的排班。'
                 else:
                     answer = f"交班时我在{p['place']}。请核对今天的排班。"
-            e = self._letter(n, MAYOR, f"你写的“{v['text']}”我看见了，{answer}")
-            if not kept:
+            e = self._letter(n, MAYOR, f"你写的“{v['text']}”我看见了，{answer}", 'promise_receipt',
+                             because=v['source'], promiseKept=kept, promised=kind)
+            if kept:
+                self._remember(n, 'kept_word', '市长给我的承诺在交班时兑现了。' + answer, e['id'])
+            else:
                 self._remember(n, 'broken', '我看到的承诺在本人交班时落空。', e['id'])
             trust = p['trust'].get(MAYOR, 50)
             p['trust'][MAYOR] = min(100, trust + 5) if kept else max(0, trust - 6)
@@ -922,6 +915,7 @@ class Campaign:
 
     def _step(self):
         next_day, next_hour = self._next_node()
+        tables = pixel_gathering.plan_departure(self) if next_hour == 19 else {}
         dinner=self.data['dinner']
         reserved=(dinner['host'],dinner['guest']) if dinner and dinner['state']=='accepted' and dinner['day']==self.day else ()
         views = departure_views(self.people, reserved)
@@ -932,6 +926,8 @@ class Campaign:
         for n, p in self.people.items():
             p['route'] = [p['route'][-1]]
         self._schedule_node(next_day, next_hour)
+        if tables:
+            pixel_gathering.meet(self, tables)
         for n, p in self.people.items():
             if p['activityNode'] != [self.day, self.hour]:
                 p['activity'] = self._idle_activity(n)
@@ -977,8 +973,6 @@ class Campaign:
             18: self._handoff,
             20: self._supper,
         }[self.hour]()
-        if self.hour == 19:
-            pixel_gathering.meet(self)
 
     def _brief(self):
         d = self.data
