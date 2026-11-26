@@ -121,9 +121,9 @@ export class SiloMap {
       this.setFloor(Number(b.dataset.floor), true);
       this.draw();
     });
-    document.getElementById("replay-path").addEventListener("click", () => {
+    document.getElementById("replay-path").addEventListener("click", (event) => {
       this.onReplay?.();
-      this.rewind();
+      this.rewind(event.currentTarget);
     });
   }
   installCrowdControls() {
@@ -626,11 +626,20 @@ export class SiloMap {
     this.syncPauses();
     this.replay = true;
   }
-  rewind() {
+  rewind(trigger) {
     this.crowdPicker.close(false);
     if (!this.longest) return;
     this.begin(false);
     this.draw();
+    if (this.replay || this.routes.get(this.selected)?.length > 1) return;
+    // A reduced-motion replay shows one true path at rest. If nobody with
+    // a path is followed yet, let the player choose whose steps to examine.
+    const walkers = Array.from(this.routes, ([name, path]) => path.length > 1 ? name : null).filter(Boolean);
+    const camera = this.canvas.parentElement.parentElement;
+    this.crowdPicker.open(walkers, camera.scrollLeft + camera.clientWidth - 40, 0, trigger, name => {
+      this.stillRoute = true;
+      this.onPick(name);
+    });
   }
   remaining() {
     return this.replay ? Math.max(0, this.end - elapsed()) : 0;
@@ -929,6 +938,7 @@ export class SiloMap {
       show: this.container.classList.contains("show-names"),
       highlight: document.activeElement?.dataset.name || this.pointed,
       selected: this.selected,
+      marks: this.buttons,
       speakers: new Set(onWalk.flatMap((e) => [e.from, e.to])),
       objects: this.objectAreas.get(this.floor) || [],
       pick: (name) => this.onPick(name),

@@ -1,5 +1,5 @@
 """Municipal relief pairs one available worker with one resident's actual shift."""
-from pixel_society import ON_DUTY
+from pixel_society import ON_DUTY, record_covered_shift
 from pixel_waterwork import CREW, MIN_ENERGY
 from world import ROSTER
 
@@ -42,6 +42,11 @@ def dispatch(game):
     done = []
     for name, helper in pairs:
         proof = game._cover(name,helper)
+        agreement = next((r for r in game.data['relief'] if r.get('kind') != 'filter'
+                          and r['status'] == 'signed' and r['due'] == game.day
+                          and r['requester'] == name and r['helper'] == helper), None)
+        if agreement:
+            record_covered_shift(agreement, proof)
         done.append(dict(name=name,helper=helper,place=proof['place'],source=proof['id']))
     if done:
         text = '晚班还休簿：' + '；'.join(f"{a['helper']}已到{a['place']}替{a['name']}签班" for a in done) + '。'

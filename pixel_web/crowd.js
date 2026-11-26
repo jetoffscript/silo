@@ -184,6 +184,39 @@ function candidate(kind, x, y, w, h, body) {
   }
 }
 
+export function fitActivityMark(body, size, occupied, view) {
+  const x = body.x + body.w / 2, y = body.y + body.h;
+  for (const direction of ["north", "east", "west", "south"]) {
+    const box = candidate(direction, x, y, size.w, size.h, body);
+    if (box.x >= view.left + 1 && box.x + box.w <= view.right - 1 &&
+        box.y >= 1 && box.y + box.h <= view.height - 1 &&
+        !occupied.some(other => overlaps(box, other, 1))) return box;
+  }
+}
+
+function placeActivityMarks(people, options, reserved) {
+  const { scale, marks } = options;
+  const bodies = people.map(({footX, footY}) => ({
+    x: (footX - 8) * scale, y: (footY - 27) * scale, w: 16 * scale, h: 27 * scale,
+  }));
+  const occupied = [...bodies, ...reserved];
+  // Measure together before changing any styles. Duty labels can be wider
+  // than an envelope and mobile touch targets are larger than the sprite.
+  const signs = people.map(({p}) => marks.get(p.name)?.firstElementChild);
+  const sizes = signs.map(sign => sign && {w: sign.offsetWidth, h: sign.offsetHeight});
+  people.forEach(({footX, footY, neighbors}, i) => {
+    const sign = signs[i], size = sizes[i];
+    if (!size?.w || neighbors) return;
+    const box = fitActivityMark(bodies[i], size, occupied, options);
+    sign.style.visibility = box ? "" : "hidden";
+    if (!box) return;
+    occupied.push(box);
+    sign.style.left = `calc(50% + ${Math.round(box.x - footX * scale)}px)`;
+    sign.style.top = `calc(98% + ${Math.round(box.y - footY * scale)}px)`;
+    sign.style.bottom = "auto";
+  });
+}
+
 export class CrowdNames {
   constructor(stage) {
     this.nodes = new Map();
@@ -321,6 +354,8 @@ export class CrowdNames {
     }
     for (const [name, tag] of this.nodes)
       if (!shown.has(name)) tag.hidden = true;
+    if (!show && options.marks)
+      placeActivityMarks(people, options, [...reserved, ...placed]);
   }
 }
 
@@ -384,7 +419,7 @@ export class CrowdPicker {
       ].focus({ preventScroll: true });
     });
   }
-  open(names, x, y, trigger) {
+  open(names, x, y, trigger, choose = this.choose) {
     this.trigger = trigger;
     const buttons = names.map((name) => {
       const b = document.createElement("button");
@@ -392,7 +427,7 @@ export class CrowdPicker {
       b.textContent = name;
       b.onclick = () => {
         this.close(false);
-        this.choose(name);
+        choose(name);
       };
       return b;
     });

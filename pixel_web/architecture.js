@@ -313,6 +313,21 @@ function archiveBay(g, x, y, w, h, seed) {
   }
 }
 
+function leafScreen(g, x, y, width, h) {
+  // A sloping leaf screen and its hooked rake at the downstream end.
+  const rack = y + h - 29;
+  for (let dx = 2; dx < width; dx += 5) {
+    g.line(x + dx, rack + 2, x + dx - 1, rack + 12, "#344e45", 2);
+    g.line(x + dx, rack + 2, x + dx - 1, rack + 12, "#a4a682");
+  }
+  for (const offset of [1, 12])
+    g.shade(x - 3, rack + offset, width + 6, 3, "#425448", "#889074", "#c0b99a");
+  g.line(x + width + 1, rack + 1, x + width - 3, rack - 16, "#b49d71", 2);
+  g.r(x + width - 5, rack - 18, 6, 3, "#364f46");
+  for (const dx of [-5, -3, 0])
+    g.r(x + width + dx, rack - 20, 1, 3, "#b4baa0");
+}
+
 function renderFixture(g, fixture, size, a) {
   const { kind } = fixture,
     x = fixture.x * size,
@@ -401,6 +416,7 @@ function renderFixture(g, fixture, size, a) {
       break;
     case "flume":
       trough(g, x, y, w, h);
+      if (fixture.h > 3) leafScreen(g, x + 4, y, w - 8, h);
       break;
     case "reservoir": // The gauge and its actual reading are drawn in the environment layer.
       g.shade(xx, yy, ww, hh, "#394e44", "#5b6f5c", "#a0ac8d");
@@ -492,20 +508,7 @@ export function paintFlumeWater(g, fixture, size, reading) {
       g.r(left + dx, y + yy, Math.min(6, extent - dx), 1, "#80aa99");
     }
   }
-  if (fixture.h > 3) {
-    // A sloping leaf screen and its hooked rake at the downstream end.
-    const rack = y + h - 29;
-    for (let dx = 2; dx < width; dx += 5) {
-      g.line(x + dx, rack + 2, x + dx - 1, rack + 12, "#344e45", 2);
-      g.line(x + dx, rack + 2, x + dx - 1, rack + 12, "#a4a682");
-    }
-    for (const offset of [1, 12])
-      g.shade(x - 3, rack + offset, width + 6, 3, "#425448", "#889074", "#c0b99a");
-    g.line(x + width + 1, rack + 1, x + width - 3, rack - 16, "#b49d71", 2);
-    g.r(x + width - 5, rack - 18, 6, 3, "#364f46");
-    for (const dx of [-5, -3, 0])
-      g.r(x + width + dx, rack - 20, 1, 3, "#b4baa0");
-  }
+  if (fixture.h > 3) leafScreen(g, x, y, width, h);
 }
 
 function glow(g, x, y, radius, color) {

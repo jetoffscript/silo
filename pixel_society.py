@@ -252,12 +252,7 @@ def pass_relief_letters(game):
             request['status'] = 'unanswered'
             game._letter(broker, requester, '我认识的人里没有能接你本岗的，这班还得另找。', 'no_cover')
             continue
-        known_work = {}
-        for n in candidates:
-            experience = dealing(p, n)
-            if experience and experience[0] == 'kept' and trust_custody(p, n):
-                known_work[n] = experience[2]
-        helper = max(candidates, key=lambda n: (n in known_work, p['trust'].get(n, 48)))
+        _, helper, known_work = referral_options(p, candidates)[0]
         request['helper'] = helper
         due = request['due']
         place = ROSTER[requester]['地点']
@@ -265,14 +260,14 @@ def pass_relief_letters(game):
         vague = '书面' not in p['priority'] and game._roll(broker, '漏记时间') < 44
         timing = '好像是下一个晚班，我没抄日期' if vague else f'第{due}天晚班'
         reason = ''
-        if helper in known_work:
-            place_seen = known_work[helper].get('place')
+        if known_work:
+            place_seen = known_work.get('place')
             where = f'在{place_seen}' if place_seen else '碰面时'
             reason = f'上回{where}，你照约来了。这回先问你。'
         relay = game._letter(broker, helper, f'{requester}在路上托我转问。{reason}{timing}，你能替一班{place}吗？', 'relay')
         relay['because'] = request['ask']
-        if helper in known_work:
-            relay['selectionSource'] = known_work[helper]['source']
+        if known_work:
+            relay['selectionSource'] = known_work['source']
         h = game.people[helper]
         trusted = h['trust'].get(broker, 48)
         if vague:
@@ -294,6 +289,11 @@ def pass_relief_letters(game):
         ack = game._letter(helper, requester, f'我签了第{due}天晚班的代班意向。到{place}当面交簿才算数。', 'volunteer')
         ack['because'] = relay['id']
         request.update(status='signed', reply=ack['id'])
+
+
+def record_covered_shift(request, proof):
+    proof.update(socialAction='covered', because=request['reply'], forResident=request['requester'])
+    request.update(status='done', proof=proof['id'])
 
 
 def settle_relief(game):
@@ -324,9 +324,8 @@ def settle_relief(game):
             request['status'] = 'failed'
             continue
         proof = game._cover(n, helper)
-        proof.update(socialAction='covered', because=request['reply'], forResident=n)
+        record_covered_shift(request, proof)
         game._letter(helper, '市长', f'在{ROSTER[n]["地点"]}我已替{n}签收晚班，今天的轮休可以从欠账中勾掉。', 'cover_report').update(tag='cover_report', because=proof['id'])
-        request['status'] = 'done'
 
 
 def annotate_memory(note, event, resident):
@@ -555,6 +554,33 @@ def dealing(person, other, day=None):
     return None
 
 
+def referral_options(person, candidates):
+    ranked = []
+    for name in candidates:
+        outcome = dealing(person, name)
+        proof = outcome[2] if outcome and outcome[0] == 'kept' and trust_custody(person, name) else None
+        priority = (bool(proof), person['trust'].get(name, 48))
+        ranked.append((priority, name, proof))
+    return sorted(ranked, key=lambda option: option[0], reverse=True)
+
+
+def compare_referrals(person, two):
+    known = [n for n in two if n in person['trust'] or n in person['contacts']]
+    if not known:
+        return f'{two[0]}和{two[1]}，我手头都没有能直接托班的熟人联系。这会儿说不准先问谁。', None
+    options = referral_options(person, known)
+    weight, first, proof = options[0]
+    other = next(n for n in two if n != first)
+    if len(options) == 2 and options[1][0] == weight:
+        return f'{first}和{other}我都能问，这会儿没有让我更偏向一人的根据，还得看谁那班有空。', None
+    if proof:
+        why = f"第{proof['day']}天{proof['time']}，我自己记下的是：{proof['text']}"
+    else:
+        why = '我们平常比较熟。'
+    detail = f'{other}我还不熟。' if other not in known else f'{other}也可以问。'
+    return f'我会先问{first}。{why}{detail}接不接要等本人回话。', proof['source'] if proof else None
+
+
 def relationship_answer(name, person, text, day, hour):
     direct = re.search(r'守信|守约|信得过|能不能信|靠不靠谱|靠得住|打交道|托付',text)
     future = re.search(r'还(?:会|敢)|下次|以后|愿(?:不愿)?意|敢不敢|放心|会不会',text)
@@ -562,6 +588,10 @@ def relationship_answer(name, person, text, day, hour):
     if not direct and not (future and task):
         return None
     names = [n for n in ROSTER if n != name and n in text]
+    if (len(names) == 2 and re.search(r'替班|代班|顶班|替.*班',text)
+            and re.search(r'先问谁|先找谁|选谁|谁更|谁比较|哪(?:个|位)|还是',text)
+            and requested_day(text, day) is None):
+        return compare_referrals(person, names)
     if len(names) != 1:
         return '你问的是哪位同事？我得照自己同那个人办过的事来说。', None
     other = names[0]
@@ -634,7 +664,8 @@ def personal_answer(name, p, text, day, hour, question_source=None):
             m = waited[-1]
             return f"按我的当晚记录，我到了：{m['text']}", m['source']
         return '我没有记下那次爽约的经过，没法跟你说原因。', None
-    if re.search(r'打算|接下来|下一步|有什么约|有什么安排|和谁有约|想做什么|最想|最在意|心愿', text):
+    another_plan = re.search(r'有人|别人|他们|她们|听说', text) or any(n in text for n in ROSTER if n != name)
+    if not another_plan and re.search(r'打算|接下来|下一步|有什么约|有什么安排|和谁有约|想做什么|最想|最在意|心愿', text):
         plan = p['plan']
         if plan:
             purpose, dest, _, _ = WISHES[plan['purpose']]

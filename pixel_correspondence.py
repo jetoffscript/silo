@@ -26,6 +26,43 @@ def history(game, name, parent):
     return letters
 
 
+def relay_in_thread(game, name, chain):
+    ids = {e['id'] for e in chain}
+    return next((r for r in game.data['delegations']
+                 if r['sender'] == name and r.get('intent') in ids), None)
+
+
+def request_receipt(game, message, chain):
+    text = message['text']
+    if (not re.search(r'投(?:了|出去|完)|寄(?:出|好|完)|有(?:了)?(?:后续|结果|进展)|办(?:完|好)', text)
+            or not re.search(r'给我(?:回|写)|回我|告诉我|通知我|跟我说|捎个回音', text)
+            or re.search(r'不(?:必|用|要|需要)|别|[“「『"]', text)):
+        return None
+    row = relay_in_thread(game, message['to'], chain)
+    if not row:
+        return '你想要哪封转交信的回条？请在我答复代寄的那封信上回我。', None
+    if row['status'] != 'scheduled':
+        return answer(game, message['to'], chain, '这封后来寄出了吗？')
+    if row.get('receiptRequest'):
+        return '我已经把你的回条请求夹在这封信里了。', row['receiptRequest']
+    p = game.people[row['sender']]
+    if p['trust'].get('市长', 50) < 35 or (p['debt'] >= 2 and p['energy'] < 38):
+        return '我会照原定的安排投信，另外给你写回条这件事，我这班先不接。', row['intent']
+    row['receiptRequest'] = message['source']
+    return f"等我亲手投给{row['target']}，我再给你回条。", row['intent']
+
+
+def send_receipts(game):
+    for row in game.data['delegations']:
+        if row['status'] != 'sent' or not row.get('receiptRequest') or row.get('receipt'):
+            continue
+        proof = game.data['log'][int(row['delivery'][1:]) - 1]
+        text = f"你等的回条：第{proof['day']}天{proof['time']}，我把“{row['words']}”投给了{row['target']}。"
+        note = game._letter(row['sender'], '市长', text, 'delivery_receipt', because=proof['id'],
+                            replyTo=row['receiptRequest'], deliveryReceipt=True)
+        row['receipt'] = note['id']
+
+
 def answer(game, name, chain, question):
     if not chain:
         return None
@@ -34,8 +71,7 @@ def answer(game, name, chain, question):
         return f"我第{last['day']}天{last['time']}给你的原话是：“{last['text']}”", last['id']
     if not re.search(r'后来|办了|办到|寄了|寄出|送到|投了|收到没|办完|怎么样|什么结果', question):
         return None
-    ids = {e['id'] for e in chain}
-    match = next((r for r in game.data['delegations'] if r['sender'] == name and r.get('intent') in ids), None)
+    match = relay_in_thread(game, name, chain)
     if match:
         status = match['status']
         if status == 'sent':

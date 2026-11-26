@@ -46,6 +46,7 @@ let state = null,
   limit = 5,
   recordDay = 0,
   pending = false,
+  queuedEditor = null,
   run = null,
   timer = 0,
   toastTimer = 0;
@@ -217,7 +218,10 @@ async function act(cmd, opts = {}) {
     }
   } finally {
     pending = false;
+    const editor = queuedEditor;
+    queuedEditor = null;
     controls();
+    if (editor && ok && !ended()) compose(editor);
   }
   return ok;
 }
@@ -361,7 +365,7 @@ function drawOrders() {
   }
   for (const order of state.orders) {
     if (proposalChoices.has(order.id)) continue;
-    const isLoan = ["one", "extend"].includes(order.id);
+    const isLoan = ["one", "extend", "cancel_loan"].includes(order.id);
     const revising = signed.some((e) =>
       isLoan === Boolean(e.loanMode || e.text.includes("借至第")),
     );
@@ -463,7 +467,9 @@ function controls() {
   $("load").disabled = pending || !state.canLoad;
   $("new").disabled = pending;
   $("load").title = state.canLoad ? "恢复已保存的进度" : "还没有存档";
-  for (const id of ["notice", "letter", "step", "fast", "fast-day"])
+  for (const id of ["notice", "letter"])
+    $(id).disabled = over || (pending && !run);
+  for (const id of ["step", "fast", "fast-day"])
     $(id).disabled = pending || over;
   for (const b of document.querySelectorAll(
     "#orders button,button[data-busy],#dialog-body button[type=submit]",
@@ -518,6 +524,7 @@ function start(mode) {
     const previousChoices = new Set((state.proposals || []).flatMap((p) => p.choices?.length ? [p.source] : []));
     if (!(await act({ type: "advance", target: "step" }, { continuous: true })))
       return;
+    if (run !== token) return;
     const t = stamp(state);
     const urgent = state.board.find((item) =>
       !previousBulletins.has(item.id) && ["petition", "resolution"].includes(item.tag)
@@ -762,7 +769,8 @@ $("roster").addEventListener("click", () => {
 $("names").addEventListener("click", () => {
   const on = $("residents").classList.toggle("show-names");
   $("names").setAttribute("aria-pressed", String(on));
-  $("names").setAttribute("aria-label", on ? "隐藏居民姓名" : "显示居民姓名");
+  $("names").title = on ? "隐藏居民姓名" : "显示居民姓名";
+  $("names").setAttribute("aria-label", $("names").title);
 });
 function chooseTab(value) {
   tab = value;
@@ -958,7 +966,15 @@ function label(text, input) {
   return n;
 }
 function compose(kind, recipient = "", original = null) {
-  if (ended() || pending) return;
+  if (ended()) return;
+  if (pending) {
+    if (run && !queuedEditor) {
+      queuedEditor = kind;
+      stop();
+      toast("当前一步结算后打开" + (kind === "letter" ? "信纸。" : "通告。"));
+    }
+    return;
+  }
   const isMail = kind === "letter";
   const rowTop = original ? document.querySelector(`[data-record="${original.id}"]`)?.getBoundingClientRect().top : null;
   showDialog(original ? "回复" + original.from : isMail ? "写私信" : "发布公开通告");

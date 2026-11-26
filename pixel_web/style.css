@@ -1623,6 +1623,20 @@ form button[type="submit"],
 .crowd-pick .crowd-dismiss {min-width:29px;color:#c7cfb9;}
 #morning-lead { margin-top: .6rem; padding-top: .65rem; border-top: 1px dashed #88816a; }
 #morning-lead p { margin: 0; }
+#morning-lead button {
+  min-height: 36px;
+  padding: 5px 6px;
+  margin: 2px 0 0 -6px;
+  color: #314b40;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#morning-lead button:hover { background: #cabb94; filter: none; }
+#morning-lead button:focus-visible { outline: 2px solid #425442; outline-offset: 0; }
+@media (pointer: coarse) {
+  #morning-lead button { min-height: 44px; }
+}
 
 .room-tools:empty, .room-receipt:empty { display: none; }
 .room-tools { display: flex; flex-wrap: wrap; gap: .25rem; }

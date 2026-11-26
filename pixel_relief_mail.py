@@ -24,6 +24,8 @@ def report_missing_date(game, request, refusal):
     msg = game._letter(
         broker, requester, f'{h}没有签。是我转问时漏写了日期，我这边没为你找到接手人。', 'no_cover', because=refusal['id']
     )
+    if game.data.get('peerRelief') and ask_peer(game, request, msg):
+        return
     if game.hour < 16 or request['due'] > game.day:
         place = ROSTER[requester]['地点']
         game._letter(
@@ -38,6 +40,57 @@ def report_missing_date(game, request, refusal):
             due=request['due'],
             place=place,
         )
+
+
+def ask_peer(game, request, report):
+    applicant, helper = request['requester'], request['helper']
+    person = game.people[applicant]
+    due = request['due']
+    if timed_out(game, due) or not person['debt']:
+        return False
+    if not any(m['tag'] == 'ask_relief' and m['source'] == request['ask'] for m in person['memory']):
+        return False
+    trust = person['trust'].get(helper, 48)
+    met = person['contacts'].get(helper, -3) >= game.day - 2
+    if trust < 56 and not (met and trust >= 48):
+        return False
+    note = game._letter(applicant, helper,
+                        f"听{request['broker']}说转去的单上少了日期。我还有{person['debt']}班欠休。"
+                        f"我原单上写的是第{due}天18时，在{ROSTER[applicant]['地点']}只交一班。你接得了吗？",
+                        'peer_date', because=report['id'], originalRequest=request['ask'], coverAction='peer_date')
+    request['peerDate'] = note['id']
+    return True
+
+
+def answer_peer_letters(game):
+    """A recipient opens a complete shift request at their next decision point."""
+    if not game.data.get('peerRelief'):
+        return
+    for request in game.data['relief']:
+        note = request.get('peerDate')
+        if not note or request.get('peerRead') or request['status'] != 'unclear' or request.get('bargain'):
+            continue
+        helper, applicant, due = request['helper'], request['requester'], request['due']
+        person = game.people[helper]
+        if not any(m['source'] == note and m['tag'] == 'peer_date' for m in person['memory']):
+            continue
+        if not relay_to(game, helper, request):
+            continue
+        if timed_out(game, due):
+            # Missing a deadline does not manufacture a signed shift or a reply.
+            request['peerRead'] = 'late'
+            continue
+        why = refusal_reason(person, person['trust'].get(applicant, 48))
+        if not why:
+            why = commitment(game, helper, due, request)
+        if not why and person['energy'] < 48:
+            why = '这班还得留给自己歇脚'
+        if why:
+            response = game._letter(helper, applicant, f'日期我核清了，但我{why}。这班我不签，你别等我。',
+                                    'declined', because=note, coverAction='peer_declined')
+            request.update(status='declined', peerRead=response['id'])
+        else:
+            _, request['peerRead'] = sign(game, request, note)
 
 
 def date_in(text, written):
@@ -146,6 +199,18 @@ def known_result(game, request):
     if status == 'signed':
         return f"我已回签第{request['due']}天18时替{request['requester']}，还要当面交簿才算。", request['reply']
     return None
+
+
+def refusal_reason(worker, trust):
+    if worker['debt']:
+        return f'自己的轮休簿还欠{worker["debt"]}班'
+    if worker['energy'] < 36:
+        return f'只剩{worker["energy"]}精力，得先歇一班'
+    if trust < 40:
+        return '还不放心凭这次转问替人接岗'
+    if worker['grievance'] >= 4:
+        return '手头还有几次交班的旧账要理清'
+    return ''
 
 
 def sign(game, r, link):
@@ -303,15 +368,8 @@ def answer(game, name, msg, chain):
     )
     worker = game.people[name]
     trust = min(worker['trust'].get(who, 48), worker['trust'].get('市长', 50))
-    if worker['debt'] or worker['grievance'] >= 4 or trust < 40 or worker['energy'] < 36:
-        if worker['debt']:
-            why = f'自己的轮休簿还欠{worker["debt"]}班'
-        elif worker['energy'] < 36:
-            why = f'只剩{worker["energy"]}精力，得先歇一班'
-        elif trust < 40:
-            why = '还不放心凭这次转问替人接岗'
-        else:
-            why = '手头还有几次交班的旧账要理清'
+    why = refusal_reason(worker, trust)
+    if why:
         refusal = game._letter(name, who, f'时刻核清了。我{why}，这次不接，也不另约。', 'declined', because=verified['id'])
         r['bargain'] = dict(state='declined', counter=refusal['id'])
         r['status'] = 'declined'
