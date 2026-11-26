@@ -281,13 +281,20 @@ export function personSprite(
     r(6, body + 1, 2, 3, skin);
     r(7, body - 1, 2, 3, skin);
   } else if (gesture === "sign" || gesture === "check") {
-    // The record supplies the paper. A folded work pouch stays closed at rest.
-    r(3, body + 7, 6, 3, "#6d6650");
-    r(3, body + 6, 6, 2, "#d5caa6");
-    r(5, body + 5, 2, 2, skin);
+    // The board sits beyond the coat silhouette. Keep the dark rim even under
+    // a desk light so the sheet reads on a light floor as well as at night.
+    const top = body + 4;
+    g.shade(2, top, 10, 8, ink, "#b09a70", "#c6ad81");
+    g.r(3, top + 1, 8, 5, "#e9deba");
+    g.r(5, top, 4, 2, "#66756a");
+    g.r(5, top + 3, 4, 1, "#a79e7e");
+    g.r(2, top + 5, 3, 2, skin);
     if (gesture === "sign") {
-      r(7, body + 3, 1, 4, "#dabf86");
-      r(6, body + 6, 1, 1, ink);
+      g.line(8, top + 5, 13, top - 2, "#39443b", 2);
+      g.line(10, top + 2, 13, top - 2, "#d5a168");
+      g.r(9, top + 4, 2, 2, skin);
+    } else {
+      g.r(9, top + 5, 3, 2, skin);
     }
   }
   c.restore();

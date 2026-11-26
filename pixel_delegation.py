@@ -38,6 +38,15 @@ def when(day, minutes):
     return (day - 1) * 1440 + minutes
 
 
+def deadlines(day, hour):
+    choices = [('今天中午前', '在今天中午前', day, 12),
+               ('今天交班前', '在今天晚班交接前', day, 18),
+               ('明天中午前', '在明天中午前', day + 1, 12)]
+    return [dict(label=title, prefix=prefix, due=when(target_day, target_hour * 60))
+            for title, prefix, target_day, target_hour in choices
+            if target_day <= 10 and (day, hour) < (target_day, target_hour)]
+
+
 def stamp(moment):
     minute = moment % 1440
     return moment // 1440 + 1, f'{minute // 60:02d}:{minute % 60:02d}'

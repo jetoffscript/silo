@@ -264,6 +264,55 @@ function trough(g, x, y, w, h) {
   g.r(x + w - 4, y + 1, 2, h - 2, "#929d7f");
 }
 
+function screwCarriage(g, x, y, w) {
+  // The cutter meets the underside of the shaft. Its shavings drop into the pan.
+  const carriage = x + Math.floor(w * 0.56);
+  g.shade(x + 15, y + 31, w - 30, 7, "#424337", "#585447", "#8e8166");
+  for (const [dx, dy] of [[0, 1], [4, 0], [10, 2], [13, 0]]) {
+    g.r(carriage - 14 + dx, y + 33 + dy, 3, 1, "#c6ad81");
+    g.r(carriage - 12 + dx, y + 32 + dy, 1, 1, "#dbcc9f");
+  }
+  g.shade(carriage - 9, y + 23, 17, 6, "#594d3b", "#a06b44", "#c79c64");
+  g.shade(carriage - 4, y + 20, 8, 6, "#584d3e", "#b48d59", "#ead4a2");
+  g.line(carriage - 3, y + 20, carriage - 7, y + 17, "#d8cfb1", 2);
+  g.oval(carriage + 5, y + 28, 4, 3, "#495447");
+  g.r(carriage + 3, y + 27, 5, 2, "#b1a385");
+  g.r(carriage + 6, y + 26, 2, 2, "#ded1ab");
+}
+
+function archiveBay(g, x, y, w, h, seed) {
+  shelf(g, x, y, w, h, seed);
+  const rng = random(Math.imul(seed, 0x9e3779b1));
+  const onLeft = rng() < 0.5;
+  const left = onLeft ? x + 2 : x + w - 34;
+  const stock = Math.floor(rng() * 3);
+  g.r(left, y + 1, 32, h - 4, "#494738");
+  if (stock === 0) {
+    // Bound folios lie flat under their leather straps.
+    for (const [dx, dy, width, cover] of [[1, 8, 28, "#a8745b"], [3, 4, 25, "#6b8882"]]) {
+      g.r(left + dx, y + dy, width, 4, cover);
+      g.r(left + dx + 2, y + dy + 1, width - 3, 2, "#c4bc9c");
+      g.r(left + dx + 8, y + dy, 2, 4, "#766247");
+    }
+    return;
+  }
+  for (const dx of [1, 16]) {
+    const top = stock === 1 ? 7 : 2;
+    g.shade(left + dx, y + top, 15, h - top - 2, "#564c3a", "#9b7855", "#b59b76");
+    g.r(left + dx + 3, y + top + 2, 8, 3, "#675b43");
+    g.r(left + dx + 4, y + top + 2, 6, 2, "#d7cfab");
+    g.r(left + dx + 6, y + h - 5, 4, 1, "#584d3a");
+  }
+  if (stock !== 1) return;
+  // Rolled plans strapped with linen lie on the shallow drawers.
+  for (const [dx, dy, width] of [[1, 4, 23], [5, 1, 25]]) {
+    g.r(left + dx, y + dy, width, 4, "#b5a37d");
+    g.r(left + dx, y + dy, width, 1, "#e0d2a8");
+    g.r(left + dx + width - 2, y + dy + 1, 2, 2, "#776d55");
+    g.r(left + dx + 9, y + dy, 3, 4, "#87644a");
+  }
+}
+
 function renderFixture(g, fixture, size, a) {
   const { kind } = fixture,
     x = fixture.x * size,
@@ -281,6 +330,7 @@ function renderFixture(g, fixture, size, a) {
       break;
     case "lathe":
       shaftWorkshop(g, xx, y, ww);
+      screwCarriage(g, xx, y, ww);
       break;
     case "pump": {
       const tankX = x + w - 23;
@@ -392,8 +442,10 @@ function renderFixture(g, fixture, size, a) {
       }
       break;
     case "seeds":
-    case "archive-stack":
       shelf(g, xx, y + 2, ww, h - 4, seed);
+      break;
+    case "archive-stack":
+      archiveBay(g, xx, y + 2, ww, h - 4, seed);
       break;
     case "reading":
       readingNook(g, xx, yy + 10, ww);
@@ -425,19 +477,34 @@ function renderFixture(g, fixture, size, a) {
 }
 
 export function paintFlumeWater(g, fixture, size, reading) {
-  if (!reading) return;
   const x = fixture.x * size + 4,
     y = fixture.y * size,
     width = fixture.w * size - 8,
     h = fixture.h * size;
   const extent = Math.round((width * reading) / 6),
     left = x + Math.floor((width - extent) / 2);
-  g.r(left, y, extent, h, "#3c6865");
-  g.r(left + 1, y, Math.max(1, extent - 2), h, "#4c7e76");
-  if (extent > 5) g.r(left + extent - 2, y, 1, h, "#84ac98");
-  for (let yy = 3; yy < h; yy += 7) {
-    const dx = (yy * 3) % Math.max(1, extent - 8);
-    g.r(left + dx, y + yy, Math.min(6, extent - dx), 1, "#80aa99");
+  if (extent > 0) {
+    g.r(left, y, extent, h, "#3c6865");
+    g.r(left + 1, y, Math.max(1, extent - 2), h, "#4c7e76");
+    if (extent > 5) g.r(left + extent - 2, y, 1, h, "#84ac98");
+    for (let yy = 3; yy < h; yy += 7) {
+      const dx = (yy * 3) % Math.max(1, extent - 8);
+      g.r(left + dx, y + yy, Math.min(6, extent - dx), 1, "#80aa99");
+    }
+  }
+  if (fixture.h > 3) {
+    // A sloping leaf screen and its hooked rake at the downstream end.
+    const rack = y + h - 29;
+    for (let dx = 2; dx < width; dx += 5) {
+      g.line(x + dx, rack + 2, x + dx - 1, rack + 12, "#344e45", 2);
+      g.line(x + dx, rack + 2, x + dx - 1, rack + 12, "#a4a682");
+    }
+    for (const offset of [1, 12])
+      g.shade(x - 3, rack + offset, width + 6, 3, "#425448", "#889074", "#c0b99a");
+    g.line(x + width + 1, rack + 1, x + width - 3, rack - 16, "#b49d71", 2);
+    g.r(x + width - 5, rack - 18, 6, 3, "#364f46");
+    for (const dx of [-5, -3, 0])
+      g.r(x + width + dx, rack - 20, 1, 3, "#b4baa0");
   }
 }
 

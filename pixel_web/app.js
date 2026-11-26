@@ -1,4 +1,4 @@
-import { appointment, eventKey, duePapers } from "./reminders.js";
+import { appointment, eventKey, duePapers, appointmentResults } from "./reminders.js";
 import { lampBench, lampRack, publicLamps } from "./workshop.js";
 import {EncounterView,witnessed} from "./encounter.js";
 import { updatePerspective, showSource, termDocuments, closingAccounts } from "./perspective.js";
@@ -243,6 +243,7 @@ function apply(data, reset) {
   const old = state;
   const reading = !old ? previousReading(data) : null;
   state = data;
+  scene.roomWatch.clearReceipt();
   if(encounters.event&&(reset||!data.events.some(e=>e.id===encounters.event.id&&e.duringWalk)))returnToPresent();
   if(!$("entry").hidden && (data.revision>0||data.resumed))dismissEntry();
   updatePerspective(state, (value) => act({type: "perspective", value}));
@@ -541,8 +542,17 @@ function start(mode) {
     if (watched.length && !ended()) {
       stop();
       const date = appointment(watched[0]);
-      const floor = state.map.floors.find((level) => level.sites.some((site) => site.name === date.place));
-      if (floor && !selected) scene.setFloor(floor.floor);
+      const place = state.placeAliases?.[date.place] || date.place;
+      const floor = state.map.floors.find(level => level.sites.some(site => site.name === place));
+      if (floor) {
+        if (selected) unfollow();
+        scene.setFloor(floor.floor, true);
+        scene.draw();
+        scene.inspectRoom(place);
+        const receipts = watched.filter(p => appointment(p).place === date.place)
+          .flatMap(p => appointmentResults(state.events, p));
+        scene.roomWatch.showReceipt(receipts);
+      }
       toast("你关注的约定到了时间 · " + date.place + "。");
       return;
     }
@@ -1001,7 +1011,7 @@ function compose(kind, recipient = "", original = null) {
   text.required = true;
   text.maxLength = 2000;
   text.rows = 4;
-  let routeMail;
+  let routeMail, requestedDeadline;
   if (isMail && state.mode === "campaign") {
     const fold = el("details", "mail-forward");
     fold.append(el("summary", "", "托收件人转达"));
@@ -1016,10 +1026,11 @@ function compose(kind, recipient = "", original = null) {
       if (previous !== select.value) destination.value = previous;
     }
     listRecipients();
-    for (const [caption, prefix] of [["不指定时刻", ""], ["今天中午前", "在今天中午前"],
-      ["今天交班前", "在今天晚班交接前"], ["明天中午前", "在明天中午前"]]) {
-      timing.add(new Option(caption, prefix));
+    timing.add(new Option("不指定时刻", ""));
+    for (const option of state.mailDeadlines || []) {
+      timing.add(new Option(option.label, option.prefix));
     }
+    requestedDeadline = () => fold.open && state.mailDeadlines?.find(item => item.prefix === timing.value);
     select.addEventListener("change", listRecipients);
     fold.append(label("转交给", destination), label("投信期限", timing));
     f.append(fold);
@@ -1058,6 +1069,7 @@ function compose(kind, recipient = "", original = null) {
     const prefix = routeMail ? routeMail() : "";
     if (prefix === null) return;
     const message = prefix + text.value.trim();
+    const deadline = requestedDeadline?.();
     if (message.length > 2000) {
       text.setCustomValidity("含收件人和期限的原信最多 2000 字。");
       text.reportValidity();
@@ -1066,7 +1078,7 @@ function compose(kind, recipient = "", original = null) {
     const meeting = tableFold?.open ? {gathering:{place:tablePlace.value, day:Number(tableDay.value)}} : {};
     const success = await act(
       isMail
-        ? { type: "letter", to: select.value, text: message, ...(original ? {replyTo:original.id} : {}) }
+        ? { type: "letter", to: select.value, text: message, ...(deadline ? {mailDeadline:deadline.due} : {}), ...(original ? {replyTo:original.id} : {}) }
         : { type: "notice", text: text.value.trim(), postedAt: boardSite?.value, ...meeting },
       { close: true, message: isMail ? "私信已寄出。" : "市长通告已张贴。" },
     );

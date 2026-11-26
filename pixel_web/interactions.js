@@ -22,6 +22,15 @@ export function visiblePairs(events, people, day, time) {
       return;
     // A physical handoff is the most specific event at this clock.
     if (!receipt && (poses.get(a)?.receipt || poses.get(b)?.receipt)) return;
+    // Replacing either participant's pose ends their previous pairing. Both
+    // people still keep that earlier exchange in the event record.
+    for (const name of [a, b]) {
+      const previous = poses.get(name);
+      if (previous) {
+        poses.delete(previous.partner);
+        poses.delete(name);
+      }
+    }
     const facing =
       x > 0
         ? "east"
@@ -100,6 +109,7 @@ export function drawReceivedItem(g, x, y, name) {
 // letter about signing do not establish that a pen or a document is in hand.
 export function documentGesture(event) {
   if (event.kind !== "action" || !event.place) return "";
+  if (event.trainingAction === "verified") return "sign";
   const text = event.text || "";
   if (
     /^翻开.+值班簿，替.+签收晚班。$|^把刚和.+修亮的手灯挂到工具间公用架，签了两人的名字。$|我把名字签在换班板的申诉页上。$|^在.+留下原岗签到，拒绝这一次借班。$|^借调点名到场，签领.+的工具。$/.test(

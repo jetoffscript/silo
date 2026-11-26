@@ -1144,6 +1144,7 @@ export function environmentLayer(data, width, height, env) {
         boardFixture.y * TILE + 2,
       );
     else if (site) board(g, site.x * TILE - 2, (site.y - 1) * TILE + 4);
+    for (const item of objects) if (item.kind === "lamp-rack") item.room = "机械部工具间";
     return { canvas, objects };
   }
   if (
@@ -1202,5 +1203,8 @@ export function environmentLayer(data, width, height, env) {
       label: "查看" + label,
     });
   }
+  const rooms = {"lamp-rack": "机械部工具间", "bench-lamps": lampBench, backlog: lampBench,
+    water: "中层水渠", harvest: "中层种植区", board: site?.name};
+  for (const item of objects) item.room = rooms[item.kind];
   return { canvas, objects };
 }

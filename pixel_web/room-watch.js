@@ -93,7 +93,11 @@ export class RoomWatch {
     this.closeButton.setAttribute("aria-label", "关闭房间观察");
     this.closeButton.textContent = "×";
     this.closeButton.onclick = () => this.close(true);
-    this.panel.append(this.title, this.list, this.closeButton);
+    this.tools = document.createElement("div");
+    this.tools.className = "room-tools";
+    this.receipt = document.createElement("div");
+    this.receipt.className = "room-receipt";
+    this.panel.append(this.title, this.list, this.tools, this.closeButton, this.receipt);
     this.panel.onkeydown = (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -102,9 +106,30 @@ export class RoomWatch {
     };
     scroll.after(this.panel);
   }
-  open(name, trigger, plan, people, keyboard) {
+  clearReceipt() {
+    this.receipt.replaceChildren();
+  }
+  showReceipt(records) {
+    this.clearReceipt();
+    for (const record of records) {
+      const line = document.createElement("p");
+      line.textContent = record.time + "　" + record.from + "　" + record.text;
+      this.receipt.append(line);
+    }
+  }
+  open(name, trigger, plan, people, keyboard, tools = []) {
     if (!name || !plan) return;
     if (this.trigger) this.trigger.setAttribute("aria-expanded", "false");
+    this.clearReceipt();
+    this.tools.replaceChildren();
+    for (const item of tools) {
+      const tool = document.createElement("button");
+      tool.type = "button";
+      tool.className = "small-quiet";
+      tool.textContent = item.label;
+      tool.onclick = item.inspect;
+      this.tools.append(tool);
+    }
     this.trigger = trigger;
     this.name = name;
     this.plan = plan;

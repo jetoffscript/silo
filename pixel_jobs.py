@@ -23,6 +23,12 @@ def matching(game, electric):
                  if lot['job'] and not lot.get('machine') and bool(is_electric(lot['job'])) == electric), None)
 
 
+def next_lot(game):
+    queue = game.data.get('repairQueue', [])
+    preferred = (game.data.get('workPriority') or {}).get('source')
+    return next((lot for lot in queue if preferred and lot['source'] == preferred), queue[0] if queue else None)
+
+
 def settle(game, count, *, source=None):
     """FIFO for the regular crew; a named batch for a specialist with the right instrument."""
     records = []

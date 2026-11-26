@@ -224,7 +224,10 @@ export class SiloMap {
   }
   inspectRoom(name, keyboard = false) {
     const sign = this.signs.get(this.floor)?.find((s) => s.dataset.room === name);
-    this.roomWatch.open(name, sign, this.roomPlans.get(this.floor), this.drawnPeople || [], keyboard);
+    const floor = this.floor;
+    const tools = (this.objectAreas.get(floor) || []).filter(item => item.room === name)
+      .map(item => ({label: item.label, inspect: () => this.onInspect?.(item.kind, floor)}));
+    this.roomWatch.open(name, sign, this.roomPlans.get(floor), this.drawnPeople || [], keyboard, tools);
   }
   installKeyboard() {
     const panel = this.canvas.parentElement;

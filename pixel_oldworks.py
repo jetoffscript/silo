@@ -59,13 +59,12 @@ def load(game, key, amount, witness):
 
 def regular_shift(game, capacity):
     queue = game.data['repairQueue']
-    preferred = (game.data.get('workPriority') or {}).get('source')
     before = broken(game, 'lathe')
     done = []
     for _ in range(capacity):
         if not queue:
             break
-        lot = next((r for r in queue if preferred and r['source'] == preferred),queue[0])
+        lot = pixel_jobs.next_lot(game)
         piece = pixel_jobs.settle(game, 1, source=lot['source'])
         sign_off(game,piece)
         if done and done[-1]['source'] == piece[0]['source']:

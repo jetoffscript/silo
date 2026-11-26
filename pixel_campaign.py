@@ -24,7 +24,7 @@ import pixel_whereabouts
 import pixel_rest
 import pixel_pursuits
 from pixel_filter import request_filter_shift, start_filter_shift, finish_filter_shift, shift_hours
-from pixel_space import CONTROL_MAP_VERSION, arrive, layout, route, encounters
+from pixel_space import ALIASES, CONTROL_MAP_VERSION, arrive, layout, route, encounters
 from pixel_society import (
     ON_DUTY,
     DIARY_TAGS,
@@ -523,13 +523,17 @@ class Campaign:
 
     def _work(self):
         job, inspector, _, _ = DAYS[self.day - 1]
+        lot = pixel_jobs.next_lot(self)
+        batch = (lot['job'] or '未分项工件') if lot else job
         crew = []
         for n in LOAN:
             p = self.people[n]
             if self._loan_attends(n):
                 crew.append(n)
-                self._move(n, '下层检修台', f'在台前拆检{job}')
-                self._action(n, f'借调点名到场，签领{job}的工具。', 'worked')
+                self._move(n, '下层检修台', f'在台前拆检{batch}')
+                attendance = self._action(n, f'借调点名到场，照首张工签为{batch}领工具。', 'worked')
+                if lot and lot['source']:
+                    attendance['because'] = lot['source']
             elif p['assignment']:
                 self._action(n, f"在{p['place']}留下原岗签到，拒绝这一次借班。", 'refusal')
                 self._letter(n, MAYOR, '这次检修我留在原岗。点名簿可以核对；再借请先给我排休。')
@@ -710,6 +714,7 @@ class Campaign:
         petition = d['petition']
         signatures = []
         failures = []
+        signed_accounts = {}
         for n, p in self.people.items():
             case = self._case_for_meeting(n)
             if case:
@@ -732,8 +737,13 @@ class Campaign:
                 borrowing = loan and loan['mode'] == 'extend' and self.day <= loan['end']
                 if repeated_outage or unresolved or (borrowing and pixel_dissent.renew(self,n)):
                     signatures.append(n)
-                    complaint = '昨夜爆管，今天巡水还是零格。' if repeated_outage else '先前的清滤提议没落地，今天仍只有一格或更少。' if unresolved else case
-                    self._action(n, complaint + '我把名字签在换班板的申诉页上。', 'signed')
+                    recent_readings = {m['day'] for m in p['memory']
+                                       if m['tag'] == 'filter_witness' and 0 <= self.day - m['day'] <= 1}
+                    complaint = ('昨夜爆管，今天巡水还是零格。' if self.day == 1 else '爆管后今天巡水仍是零格。') if repeated_outage else '先前的清滤提议没落地，今天仍只有一格或更少。' if unresolved else case
+                    if unresolved and len(recent_readings) == 2:
+                        complaint = '我多日到渠边核过读数。' + complaint
+                    signature = self._action(n, complaint + '我把名字签在换班板的申诉页上。', 'signed')
+                    signed_accounts[n] = (complaint, signature['id'])
         depts = {ROSTER[n]['部门'] for n in signatures}
         if len(signatures) < 3 or len(depts) < 2:
             if failures and len(depts)==1:
@@ -747,12 +757,16 @@ class Campaign:
             d['petition'] = {'day': self.day, 'signers': signatures, 'cause': cause,
                              'routine_water':cause=='outage' and not (d['damage'] and d['damage']['active'])}
             if cause == 'outage':
-                request = '多日巡水仍在红线，先前的短班未能恢复供水。明天下午巡水前请派人清渠；若还没水，我们会提议另排泵房和水渠。'
+                witness = failures[0]
+                account, source = signed_accounts[witness]
+                request = f'{witness}签下的现场记录是“{account}”明天下午巡水前请派人清渠；若还没水，我们会提议另排泵房和水渠。'
                 remedy = '请在明天14时巡水前签清渠支援单。今天18时仍按市政的班表交钥匙。'
             else:
                 request = '明晚交班前请停止续借或派人还休。若仍按三班续借，明天下午我们再开会，另排泵房和水渠。'
                 remedy = '现在仍按市政班表走。请在明日会议前改回一班、安排补休或保住水渠。'
-            self._post(names(signatures), '联名限期申诉：' + request, 'petition')
+            poster = self._post(names(signatures), '联名限期申诉：' + request, 'petition')
+            if cause == 'outage':
+                poster['because'] = source
             self._letter(signatures[0], MAYOR, '换班板有跨层联名。' + remedy)
             return
         if self.day <= petition['day'] or d['resolution']:
@@ -1093,6 +1107,19 @@ class Campaign:
         d = self.data
         if d['outcome']:
             return d['outcome']['text']
+        if self.hour >= 18:
+            signed = {r['station']: r for r in d['handovers'] if r['day'] == self.day}
+            lines = []
+            for station in STATIONS:
+                receipt = signed.get(station)
+                lines.append(f"{station}由{receipt['who']}照{receipt['owner']}班表值守" if receipt
+                             else f"{station}本班无人签收，旧班暂留")
+            text = '晚班交接已登记。' + '，'.join(lines) + '。'
+            if d['petition'] and d['petition'].get('cause') == 'outage':
+                text += f"联名仍在；第{self.day + 1}天14时再核水。"
+            return text
+        timetable = '，'.join(line for hour, line in ((14, '14时核水'), (16, '16时议班'), (18, '18时交钥匙'))
+                             if self.hour < hour) + '。'
         if d['resolution'] and d['resolution'].get('cause') == 'outage':
             return '两层已联署另调泵房和水渠。18时才交钥匙，清渠班若赶得及带回复测读数，接班人会重新决定。'
         if d['resolution']:
@@ -1103,7 +1130,7 @@ class Campaign:
         if d['petition']:
             return '跨层联名已贴在换班板。18时看泵房和水渠谁接钥匙；下次会议前还来得及改排班。'
         if d['damage'] and d['damage']['active']:
-            return f"爆管后仍在应急供水。蓄水{d['water']}/6格，检修积{d['backlog']}件。14时核水，16时公开议班。派支援班清渠可恢复旁通。"
+            return f"爆管后仍在应急供水。蓄水{d['water']}/6格，检修积{d['backlog']}件。{timetable}派支援班清渠可恢复旁通。"
         if self.day == 1 and self.hour < 9 and 'machineWear' in d:
             return '两张工签留在下层检修台。先修丝杠能恢复多人开机，先修回位阀能保住午后的一格水。9时点名前可到检修台改签顺序。'
         if self.day == 1 and self.hour < 9:
@@ -1113,8 +1140,8 @@ class Campaign:
         morning = next((e for e in reversed(d['log']) if e['day'] == self.day and e.get('facilityRecord',{}).get('kind') == 'roll'),None) if self.hour >= 9 else None
         if morning and morning.get('repairs'):
             closed = '、'.join(f"{lot['job'] or '未分项工件'}{lot['count']}件" for lot in morning['repairs'])
-            return f"白班实际验收{closed}。检修还积{d['backlog']}件，蓄水{d['water']}/6格。14时核水，16时议班，18时交钥匙。"
-        return f"今天验收{job}。检修还积{d['backlog']}件，蓄水{d['water']}/6格。{work}，14时核水，16时议班，18时交钥匙。"
+            return f"白班实际验收{closed}。检修还积{d['backlog']}件，蓄水{d['water']}/6格。{timetable}"
+        return f"今天验收{job}。检修还积{d['backlog']}件，蓄水{d['water']}/6格。{work}，{timetable}"
 
     def act(self, command):
         d = self.data
@@ -1147,11 +1174,16 @@ class Campaign:
                 if 'replyTo' in command:
                     parent = pixel_correspondence.addressed_letter(self, n, command['replyTo'])
                     thread['replyTo'] = parent['id']
-                e = self._letter(MAYOR, n, text, **thread)
                 chain = pixel_correspondence.history(self, n, parent) if thread else []
                 request = pixel_delegation.thread_request(text, n, self.day, chain)
                 if request is None:
                     request = pixel_delegation.parse_request(text, n, self.day)
+                if 'mailDeadline' in command:
+                    due = command['mailDeadline']
+                    if (type(due) is not int or not request or request.get('deadline') != due
+                            or due not in [opt['due'] for opt in pixel_delegation.deadlines(self.day, self.hour)]):
+                        raise ValueError('这个投信期限已经过去或与信上日期不符，请重新选一次。')
+                e = self._letter(MAYOR, n, text, **thread)
                 d['pending'].append({'to': n, 'text': text, 'source':e['id'], 'delegation':request, **thread})
                 if request is None:
                     self._promise(text, e['id'], private=n)
@@ -1202,6 +1234,8 @@ class Campaign:
         return deepcopy(
             {
                 'mode': 'campaign',
+                'mailDeadlines': pixel_delegation.deadlines(self.day, self.hour),
+                'placeAliases': ALIASES,
                 'opening': 'oldworks' if 'machineWear' in d else 'rupture' if d['damage'] is not None else 'routine',
                 'map': layout(d['mapVersion']),
                 'seed': d['seed'],

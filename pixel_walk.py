@@ -170,6 +170,54 @@ def exchange(game,pair,views,moment,tick,point,map_data):
     return True
 
 
+def later_observation(game, name, plan):
+    """Only a record this resident personally witnessed can settle their own check."""
+    heard = original(game, plan['heard'])
+    for note in reversed(game.people[name]['memory']):
+        if (note['day'], note['time']) <= (heard['day'], heard['time']):
+            continue
+        if note['tag'] not in ('water', 'dry', 'walk_checked', 'tool_pickup'):
+            continue
+        row = original(game, note['source'])
+        if plan['kind'] == 'water':
+            if note['tag'] == 'walk_checked' and row.get('newsKind') == 'water' and row['from'] == name:
+                return row['observed'], row
+            fact = field_fact(game, name, note, row)
+            if fact and fact['kind'] == 'water':
+                return fact['value'], row
+        elif note['tag'] == 'tool_pickup' and row['from'] == name and row.get('because') == plan['value']:
+            # The person who collected this specific lamp saw it leave the shelf.
+            return False, row
+    return None
+
+
+def missed_check(game, name, plan, reason):
+    person = game.people[name]
+    heard = original(game, plan['heard'])
+    evidence = original(game, heard['because'])
+    next_day = game.day + 1
+    retry = False
+    if plan.get('deferred'):
+        choice = '已经改过一晚，我把这条记作未核，等新的消息。'
+    elif next_day >= 10 or next_day - evidence['day'] > 2:
+        choice = '等到下次收工，这条旧消息已经不适合再按原约追下去。'
+    elif person['energy'] < 40 or person['debt'] > 1:
+        choice = '我得先把欠下的工时和休息补回来，这趟不再另约。'
+    elif plan['kind'] == 'water' and plan['value'] > 2:
+        choice = '听来的读数还在红线以上，我不另占一晚。'
+    else:
+        reason_to_check = '上次听到的水位已经碰到红线' if plan['kind'] == 'water' else '那盏有署名的灯还值得找一回'
+        choice = f'不过{reason_to_check}，我打算第{next_day}天收工再去。'
+        retry = True
+    text = f"收工时我{reason}，没去{plan['site']}复核。{choice}"
+    action, tag = ('deferred_check', 'walk_deferred') if retry else ('did_not_check', 'walk_no_check')
+    event = game._event('decision', name, '', text, place=person['place'], walkAction=action,
+                        newsKind=plan['kind'], because=plan.get('deferred', plan['source']))
+    game._remember(name, tag, text, event['id'])
+    if retry:
+        person['walkNews']['pending'] = dict(plan, due=next_day, deferred=event['id'])
+
+
 def finish_checks(game,reserved):
     for name,p in game.people.items():
         state=p.get('walkNews',{})
@@ -177,11 +225,23 @@ def finish_checks(game,reserved):
         if not plan or plan['due']!=game.day:
             continue
         del state['pending']
+        cause = plan.get('deferred', plan['source'])
+        later = later_observation(game, name, plan)
+        if later:
+            value, receipt = later
+            detail = f'我已经在渠边亲眼读到{value}格' if plan['kind'] == 'water' else '我自己已经从架上取过这盏灯'
+            text = f"路上听{plan['sender']}讲过以后，{detail}，不用再为那句话出门一趟。"
+            settled = game._event('decision', name, '', text, place=p['place'], walkAction='already_checked',
+                                  newsKind=plan['kind'], because=cause, evidence=receipt['id'])
+            game._remember(name, 'walk_already_checked', text, settled['id'])
+            state.setdefault('checked', {})[plan['kind']] = receipt['day']
+            changed = value != plan['value'] if plan['kind'] == 'water' else not value
+            if changed:
+                game._letter(name, plan['sender'], text, 'walk_correction', newsKind=plan['kind'], because=settled['id'])
+            continue
         if name in reserved or p['shift'] in ON_DUTY or p['energy']<37:
             reason='已经答应赴约' if name in reserved else f"在{p['place']}{p['shift']}" if p['shift'] in ON_DUTY else '精力不够'
-            text=f"收工时我{reason}，没去{plan['site']}复核。还只有路上听来的那条。"
-            e=game._event('decision',name,'',text,place=p['place'],walkAction='did_not_check',newsKind=plan['kind'],because=plan['source'])
-            game._remember(name,'walk_no_check',text,e['id'])
+            missed_check(game, name, plan, reason)
             continue
         game._move(name,plan['site'],'收工后亲自核对路上听到的消息')
         p['energy']-=2
@@ -196,7 +256,7 @@ def finish_checks(game,reserved):
             text=(f"我到工具间公架上核过，找到了{lamp['makers']}署名的那盏手灯。" if lamp else
                   '我到工具间公架上核过，这次没有找到路上说的那盏手灯。')
         e=game._action(name,text,'walk_checked')
-        e.update(walkAction='checked',newsKind=plan['kind'],because=plan['source'],observed=observed,changed=changed)
+        e.update(walkAction='checked',newsKind=plan['kind'],because=cause,observed=observed,changed=changed)
         state.setdefault('checked',{})[plan['kind']]=game.day
         if changed:
             game._letter(name,plan['sender'],text,'walk_correction',newsKind=plan['kind'],because=e['id'])
@@ -212,7 +272,7 @@ def answer(game,name,text):
     day=requested_day(text,game.day)
     named={n for n in game.people if n in text and n!=name}
     for m in reversed(p['memory']):
-        if m['tag'] not in ('walk_heard','walk_checked','walk_no_check','walk_intent','walk_kept_plan','walk_correction'):
+        if m['tag'] not in ('walk_heard','walk_checked','walk_no_check','walk_deferred','walk_already_checked','walk_intent','walk_kept_plan','walk_correction'):
             continue
         e=original(game,m['source'])
         if day is not None and m['day']!=day or kind and e.get('newsKind')!=kind:

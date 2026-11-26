@@ -1623,3 +1623,7 @@ form button[type="submit"],
 .crowd-pick .crowd-dismiss {min-width:29px;color:#c7cfb9;}
 #morning-lead { margin-top: .6rem; padding-top: .65rem; border-top: 1px dashed #88816a; }
 #morning-lead p { margin: 0; }
+
+.room-tools:empty, .room-receipt:empty { display: none; }
+.room-tools { display: flex; flex-wrap: wrap; gap: .25rem; }
+.room-receipt { flex-basis: 100%; font-size: .9rem; color: #e9ddc2; }
