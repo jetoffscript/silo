@@ -1,7 +1,7 @@
 import { appointment, eventKey, duePapers } from "./reminders.js";
 import { lampBench, lampRack, publicLamps } from "./workshop.js";
 import {EncounterView,witnessed} from "./encounter.js";
-import { updatePerspective, showSource, termDocuments } from "./perspective.js";
+import { updatePerspective, showSource, termDocuments, closingAccounts } from "./perspective.js";
 import { SiloMap, portrait } from "./art.js";
 import { glyph, icon } from "./icons.js";
 const $ = (id) => document.getElementById(id);
@@ -199,7 +199,7 @@ async function act(cmd, opts = {}) {
       persistAppointments();
     }
     if (opts.close && dialog.open) dialog.close();
-    apply(data, ["new", "load", "retry"].includes(cmd.type));
+    apply(data, ["new", "load", "retry", "revisit"].includes(cmd.type));
     if (opts.message) toast(opts.message);
     ok = true;
   } catch (e) {
@@ -417,6 +417,12 @@ function showOutcome() {
   body.append(title, el("p", "outcome-copy", out.text));
   const [latest, ...related] = termDocuments(state);
   if (latest) body.append(objectRecord(latest));
+  for (const account of closingAccounts(state)) {
+    const item = el("details","closing-documents account-slip");
+    item.append(el("summary","",account.line));
+    for (const paper of account.papers) item.append(objectRecord(paper));
+    body.append(item);
+  }
   if (related.length) {
     const file = el("details", "closing-documents");
     file.append(el("summary", "", "翻阅本届留档"));
@@ -428,6 +434,13 @@ function showOutcome() {
     body.append(file);
   }
   const actions = el("div", "dialog-actions");
+  const fork = state.crossroad;
+  if (fork) {
+    const label = "回到第" + fork.day + "天 " + String(fork.hour).padStart(2,"0") + ":00";
+    const revisit = button(label, "secondary", () => act({type:"revisit"}, {close:true, message:fork.label + "，已停表。"}));
+    revisit.title = fork.label;
+    actions.append(revisit);
+  }
   actions.append(
     button("同一开局再试", "secondary", () =>
       act({type: "retry"}, {close: true, message: "同一开局的第一天已打开。"})

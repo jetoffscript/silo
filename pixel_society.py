@@ -85,6 +85,19 @@ def _landmark(point, map_data):
     return near['name'] if (near['x'], near['y']) == (point['x'], point['y']) else f"{near['name']}附近"
 
 
+def walk_line(game, sender, recipient, text, tag, moment, tick, point, map_data, **metadata):
+    """A conversation on the traveled route. Both modes use the same visual evidence."""
+    place = _landmark(point, map_data)
+    names = (sender, recipient)
+    paths = {n: game.people[n]['route'] for n in names}
+    approach = {n: [path[min(i,len(path)-1)] for i in range(max(0,tick-2),tick+1)] for n,path in paths.items()}
+    e = game._event('talk',sender,recipient,text,time=moment,place=place,duringWalk=True,
+                    approach=approach,positions=[approach[n][-1] for n in names],point=point,tick=tick,**metadata)
+    for n in names:
+        game._remember(n,tag,f'{place}，{sender}对{recipient}说：{text}',e['id'])
+    return e
+
+
 def speak_on_walk(game, pair, views, moment, tick, point, map_data):
     first, second = pair
     people = game.people
@@ -116,33 +129,8 @@ def speak_on_walk(game, pair, views, moment, tick, point, map_data):
             return False
     if game._roll(first + second, '擦肩') > 23 + (a['trust'].get(second, 48) - 45) // 2 + a['grievance']:
         return False
-    floor_place = _landmark(point, map_data)
-    paths = [people[n]['route'] for n in (first, second)]
-    poses = [path[min(tick, len(path) - 1)] for path in paths]
-
     def say(n, other, text, tag):
-        e = game._event(
-            'talk',
-            n,
-            other,
-            text,
-            time=moment,
-            place=floor_place,
-            duringWalk=True,
-            approach={
-                who: [
-                    people[who]['route'][min(i, len(people[who]['route']) - 1)]
-                    for i in range(max(0, tick - 2), tick + 1)
-                ]
-                for who in (n, other)
-            },
-            positions=poses if n == first else list(reversed(poses)),
-            point=point,
-            tick=tick,
-        )
-        for who in (n, other):
-            game._remember(who, tag, f'{floor_place}，{n}对{other}说：{text}', e['id'])
-        return e
+        return walk_line(game,n,other,text,tag,moment,tick,point,map_data)
 
     for n, other in ((first, second), (second, first)):
         people[n]['contacts'][other] = game.day
@@ -168,9 +156,11 @@ def speak_on_walk(game, pair, views, moment, tick, point, map_data):
         game._remember(
             second,
             'notice_relay',
-            f"{first}在{floor_place}转述过：“{shorten(topic['text'],56)}”。这是我听来的。",
+            f"{first}在{offer['place']}转述过：“{shorten(topic['text'],56)}”。这是我听来的。",
             offer['id'],
         )
+    elif recent and topic['tag'] in ('dry','overtime','broken','refusal') and game.data.get('everydayWalks'):
+        offer['because'] = topic['source']
     burden = b['debt'] * 7 + b['grievance'] * 2 + max(0, 45 - b['energy'])
     trust = b['trust'].get(first, 48)
     if b['energy'] < 35 or burden > 28:

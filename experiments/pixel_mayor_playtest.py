@@ -70,7 +70,8 @@ def play(url, seed, opening, chair, out, model):
                       {'role':'user','content':json.dumps(view,ensure_ascii=False)}]
             before = time.monotonic()
             raw = model.sample_action(prompt, rng.randrange(2**30))
-            choice = re.match(r'^\s*(?:选项|选择|行动|我选(?:择)?|答案)?\s*[：:【\[(#]*\s*(\d{1,2})(?!\d)',raw)
+            first_line = raw.strip().splitlines()[0].replace('**','') if raw.strip() else ''
+            choice = re.match(r'^\s*(?:选项|选择|行动|我选(?:择)?|答案)?\s*[：:【\[(#]*\s*(\d{1,2})(?!\d)',first_line)
             selected = choices.get(choice[1]) if choice else None
             if selected and selected[1]:
                 state = request(url,selected[1])
@@ -90,14 +91,16 @@ def main():
     arg.add_argument('output',type=Path)
     arg.add_argument('--seed',type=int,default=18)
     arg.add_argument('--count',type=int,default=1)
+    arg.add_argument('--paired',action='store_true',help='Four mayoral priorities play exactly the same city opening')
     args=arg.parse_args()
     model=load_responder()
     with args.output.open('x',encoding='utf-8') as out:
         for offset in range(args.count):
             seed=args.seed+offset
             opening=('routine','oldworks','rupture')[offset%3]
-            chair=CHAIRS[offset%len(CHAIRS)]
-            print(seed,opening,play(args.url,seed,opening,chair,out,model),flush=True)
+            chairs=CHAIRS if args.paired else [CHAIRS[offset%len(CHAIRS)]]
+            for chair in chairs:
+                print(seed,opening,play(args.url,seed,opening,chair,out,model),flush=True)
 
 
 if __name__=='__main__':

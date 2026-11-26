@@ -68,6 +68,17 @@ def reply(game, who, text):
     if re.search(r'建议|意见|你怎么看|你觉得|如果是你|你希望|你喜欢|有什么想法|想听你的看法',text):
         return None
     person = game.people[who]
+    others = [n for n in ROSTER if n != who and n in text]
+    historical = re.search(r'昨|前天|第\d+天|早上.*(?:当时|那会)|那天|上次', text)
+    if not others and not historical and re.search(r'欠休|欠我|欠你|轮休|补休',text) and re.search(r'几班|多少班|欠多少|还欠几',text):
+        balance = person['debt']
+        entry = next((m for m in reversed(person['memory']) if m['tag'] in ('paid','overtime','damage')),None)
+        answer = f"我的轮休簿上现在还有{balance}班没还。" if balance else '我刚看了自己的轮休簿，目前没有欠班。'
+        return answer,entry['source'] if entry else None
+    if not others and not historical and re.search(r'精力|还有多少力气|你累不累|你累吗',text):
+        energy = person['energy']
+        feeling = '这班走下来我想歇脚。' if energy < 40 else '我还能把手里的班做完。' if energy < 70 else '这会儿我还挺有劲。'
+        return (f'我现在精力{energy}。' if re.search(r'多少|几点|几分|数值',text) else '') + feeling, None
     if re.search(r'愿意|肯不肯|想不想',text) and re.search(r'加班|借班|留台|轮班',text):
         if person['assignment']:
             return f"我手上有排班单。现在我在{person['place']}；等晚上交班再看我有没有接下。", None

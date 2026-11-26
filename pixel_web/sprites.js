@@ -1,4 +1,5 @@
 import { workwear, paintWorkwear } from "./workwear.js";
+import { stride } from "./stride.js";
 export function painter(canvas) {
   const c = canvas.getContext("2d");
   c.imageSmoothingEnabled = false;
@@ -114,13 +115,14 @@ export function personSprite(
   c.save();
   c.translate(Math.round(x), Math.round(feet));
   if (facing === "west") c.scale(-1, 1);
-  const body = -13 - style.height,
+  const walking = pose === 1 || pose === 2 || pose === 4 || pose === 5;
+  const body = -13 - style.height - (pose >= 4 ? 1 : 0),
     head = body - 9 + (gesture === "check" || gesture === "sign" ? 2 : 0),
     ink = "#242b24",
     pants = tint(shirt, 0.7),
     shoe = "#373a2f",
     passing = gesture === "pass",
-    arm = pose === 3 || passing ? -2 : 0;
+    arm = pose === 3 || passing ? -2 : pose === 1 ? 1 : pose === 2 ? -1 : 0;
   function r(x, y, w, height, color) {
     const profile = facing === "east" || facing === "west";
     if (y >= body && y < -6) {
@@ -140,13 +142,17 @@ export function personSprite(
     } else g.r(x, y, w, height, color);
   }
   // Each pose preserves one solid outline so a moving worker reads over busy gear.
-  r(-4, -8, 9, 6, ink);
-  r(-4, -7, 4, 6, pants);
-  r(1, -7, 4, 6, shirt);
-  r(-4 + (pose === 1 ? -2 : 0), -3, 4, 3, ink);
-  r(1 + (pose === 2 ? 2 : 0), -3, 4, 3, ink);
-  r(-4 + (pose === 1 ? -2 : 0), -2, 4, 1, shoe);
-  r(1 + (pose === 2 ? 2 : 0), -2, 4, 1, shoe);
+  if (walking) {
+    stride(r, facing, pose, ink, pants, shirt, shoe);
+  } else {
+    r(-4, -8, 9, 6, ink);
+    r(-4, -7, 4, 6, pants);
+    r(1, -7, 4, 6, shirt);
+    r(-4, -3, 4, 3, ink);
+    r(1, -3, 4, 3, ink);
+    r(-4, -2, 4, 1, shoe);
+    r(1, -2, 4, 1, shoe);
+  }
   r(-5, body, 10, -body - 7, ink);
   r(-6, body + 2, 12, 6, ink);
   r(-4, body + 1, 8, -body - 8, coat);
@@ -156,8 +162,9 @@ export function personSprite(
   r(-1, body + 1, 3, 4, shirt);
   r(0, body + 5, 1, 4, shirt);
   r(-3, body + 6, 2, 1, tint(coat, 1.22));
-  r(-6, body + 5, 3, 4, tint(coat, 0.86));
-  r(-6, body + 8, 2, 2, skin);
+  const farSwing = walking ? -arm : 0;
+  r(-6, body + 5 + farSwing, 3, 4, tint(coat, 0.86));
+  r(-6, body + 8 + farSwing, 2, 2, skin);
   r(4, body + 5 + arm, 3, 4, coat);
   r(5, body + 8 + arm, 2, 2, skin);
   r(-4, head + 1, 9, 8, ink);

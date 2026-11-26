@@ -14,10 +14,12 @@ import pixel_relief_mail
 import pixel_jobs
 import pixel_oldworks
 import pixel_testimony
+import pixel_dissent
 from pixel_promises import commitments
 from pixel_mail import physical_request
 from pixel_equipment import inspect_with_lamp
 import pixel_waterwork
+import pixel_walk
 import pixel_whereabouts
 import pixel_rest
 import pixel_pursuits
@@ -103,7 +105,7 @@ class Campaign:
     """responder(name, inbound_text, context: list[str]) 可选，只生成私信答复的措辞。"""
 
     def __init__(self, seed=18, responder=None, *, opening='seed', decider=None, map_version=CONTROL_MAP_VERSION,
-                 resident_tables=True, negotiated_relief=True):
+                 resident_tables=True, negotiated_relief=True, everyday_walks=None):
         if opening not in ('seed', 'routine', 'rupture', 'oldworks') or (opening == 'oldworks' and map_version < 3):
             raise ValueError('请选择上任时的地堡状况。')
         profiles = load_people(DEFAULT_PROFILES)
@@ -141,6 +143,7 @@ class Campaign:
             'tables': [],
             'residentTables': resident_tables,
             'negotiatedRelief': negotiated_relief,
+            'everydayWalks': map_version >= 3 if everyday_walks is None else everyday_walks,
             'relief': [],
             'notices': [],
             'petition': None,
@@ -447,6 +450,8 @@ class Campaign:
             if grounded is None:
                 grounded = pixel_correspondence.answer(self, n, chain, text)
             if grounded is None:
+                grounded = pixel_walk.answer(self,n,text)
+            if grounded is None:
                 grounded = pixel_relief_mail.answer(self,n,msg,chain)
                 if grounded and grounded[1] and pixel_relief_mail.source(self,grounded[1]).get('coverAction')=='agreed':
                     suggest_release(self)
@@ -460,6 +465,8 @@ class Campaign:
                 grounded = (errand, None) if errand else bulletin_answer(p, text, self.day)
             if grounded is None:
                 grounded = pixel_appointments.answer(self, n, text)
+            if grounded is None:
+                grounded = pixel_dissent.query(self,n,text)
             if grounded is None:
                 grounded = personal_answer(n, p, text, self.day, self.hour, msg.get('source'))
             if grounded is None:
@@ -602,6 +609,7 @@ class Campaign:
                 for m in self.people[a]['memory']
                 if self.day - m['day'] < 2
                 and m['tag'] in ('notice', 'dry', 'worked')
+                and (not d['everydayWalks'] or pixel_walk.shareable_topic(a,m['tag'],pixel_walk.original(self,m['source'])))
                 and all(m['source'] != seen['source'] for seen in self.people[b]['memory'])
             ]
             if known and self._roll(a, '开口') < self.people[a]['trust'].get(b, 50) + 20:
@@ -721,7 +729,8 @@ class Campaign:
                 unresolved=bool(self._recent(n,'unresolved_water',1)) and self._will_sign_water(n)
                 if repeated_outage or unresolved:
                     failures.append(n)
-                if repeated_outage or unresolved or (loan and loan['mode'] == 'extend' and self.day <= loan['end']):
+                borrowing = loan and loan['mode'] == 'extend' and self.day <= loan['end']
+                if repeated_outage or unresolved or (borrowing and pixel_dissent.renew(self,n)):
                     signatures.append(n)
                     complaint = '昨夜爆管，今天巡水还是零格。' if repeated_outage else '先前的清滤提议没落地，今天仍只有一格或更少。' if unresolved else case
                     self._action(n, complaint + '我把名字签在换班板的申诉页上。', 'signed')
@@ -995,6 +1004,8 @@ class Campaign:
         reserved += tuple(r['helper'] for r in self.data['relief'] if r.get('confirmedByMail')
                           and r['due']==self.day and r['status']=='signed')
         views = departure_views(self.people, reserved)
+        if self.data['everydayWalks']:
+            pixel_walk.prepare(self, views)
         # Mail received en route can influence arrival decisions, but cannot
         # retroactively become something a resident already knew on departure.
         if self.data['delegations']:
@@ -1017,23 +1028,48 @@ class Campaign:
             suggest_release(self)
         pixel_whereabouts.stamp(self)
         self._reply()
+        if self.hour == 16 and (listener := getattr(self, 'on_civic_meeting', None)):
+            listener(self)
 
     def _walking_encounters(self, views):
         routes = {n: p['route'] for n, p in self.people.items()}
         limit = max(map(len, routes.values()))
         busy = set()
+        occupied = []
         map_data = layout(self.data['mapVersion'])
-        for a, b, tick, point in encounters(routes):
+        contacts = encounters(routes)
+        if self.data['everydayWalks']:
+            contacts = list(contacts)
+
+        def moment(tick):
+            minute = self.hour * 60 - max(1, (limit - tick) * 25 // limit)
+            return f'{minute // 60:02d}:{minute % 60:02d}'
+
+        # A request takes time. Preserve the old rhythm of commitments while allowing
+        # independent, brief exchanges elsewhere along the same journey.
+        for a, b, tick, point in contacts:
             if a in busy or b in busy:
                 continue
-            # 路途的格步只标示同一行程内的先后。到达之前发生的路遇保留坐标和时间。
-            elapsed = max(1, (limit - tick) * 25 // limit)
-            minute = self.hour * 60 - elapsed
-            moment = f'{minute // 60:02d}:{minute % 60:02d}'
-            if speak_on_walk(self, (a, b), views, moment, tick, point, map_data):
+            if speak_on_walk(self, (a, b), views, moment(tick), tick, point, map_data):
                 busy.update((a, b))
+                occupied.append((tick, point))
                 if len(busy) >= (4 if self.day == 1 else 2):
                     break
+        if self.data['everydayWalks']:
+            for a, b, tick, point in contacts:
+                if a in busy or b in busy or pixel_walk.crowded(tick, point, occupied):
+                    continue
+                if pixel_walk.exchange(self, (a, b), views, moment(tick), tick, point, map_data):
+                    busy.update((a, b))
+                    occupied.append((tick, point))
+
+    def _evening(self):
+        reserved = {n for n,p in self.people.items() if p['plan'] and p['plan']['due']==self.day}
+        dinner = self.data['dinner']
+        if dinner and dinner['day']==self.day and dinner['state']=='accepted':
+            reserved.update((dinner['host'],dinner['guest']))
+        self._supper()
+        pixel_walk.finish_checks(self,reserved)
 
     def _schedule_node(self, next_day, next_hour):
         d = self.data
@@ -1050,7 +1086,7 @@ class Campaign:
             17: lambda: start_filter_shift(self),
             19: lambda: finish_filter_shift(self),
             18: self._handoff,
-            20: self._supper,
+            20: self._evening,
         }[self.hour]()
 
     def _brief(self):
@@ -1190,7 +1226,7 @@ class Campaign:
         return deepcopy(self.data)
 
     @classmethod
-    def restore(cls, state):
+    def restore(cls, state, *, everyday_walks=None):
         if state.get('version') not in (1, 2) or set(state.get('people', ())) != set(ROSTER):
             raise ValueError('未能辨认十天任期存档。')
         game = cls.__new__(cls)
@@ -1206,6 +1242,9 @@ class Campaign:
         game.data.setdefault('tables', [])
         game.data.setdefault('residentTables', False)
         game.data.setdefault('negotiatedRelief', False)
+        game.data.setdefault('everydayWalks', False)
+        if everyday_walks is not None:
+            game.data['everydayWalks'] = bool(everyday_walks)
         game.data.setdefault('damage', None)
         game.data.setdefault('workshop', [])
         game.data.setdefault('custody', None)

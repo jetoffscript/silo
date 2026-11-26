@@ -40,3 +40,13 @@ class ResidentTestimony(unittest.TestCase):
         ans=ask(g,'阿岚','刚刚有人跟我说你要留下来加班，你自己愿意吗？')
         self.assertNotIn('我会加班',ans['text'])
         self.assertFalse(g.people['阿岚']['assignment'])
+
+    def test_person_can_read_their_current_balance_and_not_a_neighbors(self):
+        game=Campaign(92,opening='rupture',map_version=3)
+        name=next(n for n,p in game.people.items() if p['debt'])
+        ans=ask(game,name,'你自己现在欠休几班？')
+        self.assertIn(f"{game.people[name]['debt']}班",ans['text'])
+        self.assertIsNotNone(ans.get('because'))
+        other=next(n for n in game.people if n!=name and not game.people[n]['debt'])
+        reply=ask(game,name,f'{other}现在欠休几班？')
+        self.assertNotIn('我的轮休簿上现在还有',reply['text'])

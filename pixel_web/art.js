@@ -7,6 +7,8 @@ import {
 } from "./crowd.js";
 import { planPassing, passingOffset } from "./passing.js";
 import { markFollowPath } from "./follow-route.js";
+import { roomPlan, RoomWatch } from "./room-watch.js";
+import { walkFrame } from "./stride.js";
 import { lightingPhase, lightLayer } from "./shift-light.js";
 import {
   visiblePairs,
@@ -49,7 +51,7 @@ function travelPose(route, tick, initial) {
     moving: i < route.length - 1,
     stepX: p.floor === q.floor ? q.x - p.x : 0,
     stepY: p.floor === q.floor ? q.y - p.y : 0,
-    phase: (Math.floor(tick * 2) % 2) + 1,
+    phase: walkFrame(tick, p, q),
   };
 }
 function dutyLabel(event) {
@@ -85,6 +87,15 @@ export class SiloMap {
     this.selected = "";
     this.floor = 2;
     this.floorViews = new Map();
+    this.roomPlans = new Map();
+    this.roomWatch = new RoomWatch(canvas.parentElement.parentElement, (name, keyboard) => {
+      this.onPick(name);
+      if (keyboard) this.buttons.get(name)?.focus({ preventScroll: true });
+    });
+    this.canvas.addEventListener("click", (event) => {
+      const name = this.roomUnderPointer(event);
+      if (name) this.inspectRoom(name);
+    });
     this.people = [];
     this.frames = new Map();
     this.counts = new Map();
@@ -138,6 +149,8 @@ export class SiloMap {
     };
     stage.addEventListener("pointermove", (e) => {
       if (e.pointerType !== "mouse") return;
+      const room = e.target === this.canvas ? this.roomUnderPointer(e) : null;
+      this.pointAtRoom(room);
       const el = e.target.closest(".resident-hit, .crowd-name");
       const name = el?.dataset.name || el?.dataset.labelFor || "";
       if (this.pointed !== name) {
@@ -146,11 +159,23 @@ export class SiloMap {
       }
     });
     stage.addEventListener("pointerleave", () => {
+      this.pointAtRoom(null);
       this.pointed = "";
       redraw();
     });
     stage.addEventListener("focusin", redraw);
     stage.addEventListener("focusout", () => queueMicrotask(redraw));
+    this.roomWatch.panel.addEventListener("pointerover", (event) => {
+      if (event.pointerType !== "mouse") return;
+      this.pointed = event.target.closest(".room-person")?.dataset.name || "";
+      redraw();
+    });
+    this.roomWatch.panel.addEventListener("pointerleave", () => {
+      this.pointed = "";
+      redraw();
+    });
+    this.roomWatch.panel.addEventListener("focusin", redraw);
+    this.roomWatch.panel.addEventListener("focusout", () => queueMicrotask(redraw));
     this.namesObserver = new MutationObserver(redraw);
     this.namesObserver.observe(this.container, {
       attributes: true,
@@ -184,18 +209,35 @@ export class SiloMap {
     this.crowdPicker.open(hits, x, y, event.currentTarget);
     this.draw();
   }
+  roomUnderPointer(event) {
+    const bounds = this.canvas.getBoundingClientRect();
+    const x = Math.floor((event.clientX - bounds.left) * this.width / bounds.width);
+    const y = Math.floor((event.clientY - bounds.top) * this.height / bounds.height);
+    return this.roomPlans.get(this.floor)?.at(x, y);
+  }
+  pointAtRoom(name) {
+    if ((this.hoveredRoom?.dataset.room || "") === (name || "")) return;
+    this.hoveredRoom?.classList.remove("room-hover");
+    this.hoveredRoom = this.signs.get(this.floor)?.find((s) => name && s.dataset.room === name);
+    this.hoveredRoom?.classList.add("room-hover");
+    this.canvas.style.cursor = this.hoveredRoom ? "pointer" : "";
+  }
+  inspectRoom(name, keyboard = false) {
+    const sign = this.signs.get(this.floor)?.find((s) => s.dataset.room === name);
+    this.roomWatch.open(name, sign, this.roomPlans.get(this.floor), this.drawnPeople || [], keyboard);
+  }
   installKeyboard() {
     const panel = this.canvas.parentElement;
     panel.tabIndex = 0;
     panel.setAttribute("role", "group");
     panel.setAttribute(
       "aria-label",
-      "楼层地图。方向键选人，回车跟随，上下翻页切层。",
+      "楼层地图。方向键选人，回车跟随，Tab 可选房间，上下翻页切层。",
     );
     const hint = document.createElement("span");
     hint.id = "map-navigation-hint";
     hint.hidden = true;
-    hint.textContent = "方向键选人　回车跟随　PgUp / PgDn 切层";
+    hint.textContent = "方向键选人　回车跟随　Tab 选房间　PgUp / PgDn 切层";
     panel.append(hint);
     panel.addEventListener("focusin", (e) => {
       hint.hidden = !e.target.matches(":focus-visible");
@@ -216,7 +258,7 @@ export class SiloMap {
         e.altKey ||
         e.ctrlKey ||
         e.metaKey ||
-        e.target.closest(".map-object, .crowd-pick")
+        e.target.closest(".map-object, .crowd-pick, .room-sign")
       )
         return;
       if (e.key === "PageUp" || e.key === "PageDown") {
@@ -361,7 +403,11 @@ export class SiloMap {
   }
   setFloor(f, manual = false) {
     if (!this.frames.has(f)) return;
-    if (f !== this.floor) this.crowdPicker.close(false);
+    if (f !== this.floor) {
+      this.pointAtRoom(null);
+      this.crowdPicker.close(false);
+      this.roomWatch.close();
+    }
     if (manual && this.floor !== f) {
       const scroll = this.canvas.parentElement.parentElement;
       if (scroll.scrollWidth > scroll.clientWidth)
@@ -434,7 +480,10 @@ export class SiloMap {
     this.objectAreas.clear();
     this.frames.clear();
     this.floorViews.clear();
+    this.pointAtRoom(null);
     this.signs.clear();
+    this.roomPlans.clear();
+    this.roomWatch.close();
     this.tabs.replaceChildren();
     if (!map?.floors?.length) {
       this.tags.replaceChildren();
@@ -453,18 +502,35 @@ export class SiloMap {
     for (const f of map.floors) {
       const result = buildFloor(f, this.width, this.height);
       this.frames.set(f.floor, result.canvas);
+      this.roomPlans.set(f.floor, roomPlan(f));
+      const signs = new Map(result.signs.map((s) => [s.name, s]));
       this.signs.set(
         f.floor,
-        result.signs.map((s) => {
-          const n = document.createElement("span");
-          n.className = "room-sign";
-          n.textContent = s.text;
-          n.title = s.name;
-          n.style.left = (s.x / this.canvas.width) * 100 + "%";
-          n.style.top = (s.y / this.canvas.height) * 100 + "%";
+        f.sites.map((site) => {
+          const s = signs.get(site.name);
+          const n = document.createElement("button");
+          n.type = "button";
+          n.className = s ? "room-sign" : "room-sign room-sign-quiet";
+          n.textContent = s?.text || site.name;
+          n.title = "查看" + site.name + "里的人";
+          n.dataset.room = site.name;
+          n.setAttribute("aria-label", n.title);
+          n.setAttribute("aria-expanded", "false");
+          n.setAttribute("aria-controls", this.roomWatch.panel.id);
+          n.style.left = ((s?.x ?? (site.x + .5) * TILE) / this.canvas.width) * 100 + "%";
+          n.style.top = ((s?.y ?? (site.y + .5) * TILE) / this.canvas.height) * 100 + "%";
+          n.onclick = (event) => this.inspectRoom(site.name, event.detail === 0);
           return n;
         }),
       );
+      for (const sign of result.signs.filter((s) => !f.sites.some((site) => site.name === s.name))) {
+        const label = document.createElement("span");
+        label.className = "room-sign room-sign-static";
+        label.textContent = sign.text;
+        label.style.left = (sign.x / this.canvas.width) * 100 + "%";
+        label.style.top = (sign.y / this.canvas.height) * 100 + "%";
+        this.signs.get(f.floor).push(label);
+      }
     }
     for (const f of [3, 2, 1]) {
       const b = document.createElement("button");
@@ -733,6 +799,7 @@ export class SiloMap {
     }
     arrangeFeet(visible, this.walkable.get(this.floor), TILE);
     this.drawnPeople = visible;
+    this.roomWatch.update(visible);
     const onWalk = this.replay
       ? (this.walkEvents || []).filter((e) => Math.floor(tick) === e.tick)
       : [];
@@ -750,7 +817,7 @@ export class SiloMap {
       if (neighbors && (pose.stepX || pose.stepY) && this.replay) {
         const dx = -pose.stepX,
           dy = -pose.stepY;
-        const step = pose.phase === 1 ? 1 : -1;
+        const step = pose.phase === 1 || pose.phase === 4 ? 1 : -1;
         g.r(
           x + dx * 7 + dy * step * 2,
           y + dy * 6 + dx * step,

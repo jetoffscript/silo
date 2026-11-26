@@ -95,3 +95,32 @@ export function termDocuments(state) {
     (["lamp_test", "cover_report"].includes(e.tag) || /^完成一小时清滤/.test(e.text)));
   return [water, civic, resident].filter(Boolean);
 }
+
+export function closingAccounts(state) {
+  const mail = state.inbox.filter((e) => e.to === "市长");
+  const rows = [];
+  const promises = mail.filter((e) => typeof e.promiseKept === "boolean");
+  if (promises.length) {
+    const kept = promises.filter((e) => e.promiseKept).length;
+    const missed = promises.length - kept;
+    rows.push({line:"当事人回签的约定兑现" + kept + "次" + (missed ? "，有" + missed + "次落空" : "") + "。", papers:promises});
+  }
+  const harvest = mail.filter((e) => e.facilityRecord?.kind === "harvest");
+  if (harvest.length) {
+    rows.push({line:"收班时，农场累计报来失收" + harvest.at(-1).facilityRecord.count + "畦。",papers:harvest});
+  } else {
+    const water = mail.filter((e) => e.socialAction === "formal_water" && Number.isInteger(e.added));
+    if (water.length) {
+      const labor = water.reduce((n,e) => n + e.crew.length,0);
+      const inflow = water.reduce((n,e) => n + e.added,0);
+      rows.push({line:"清渠支援有" + labor + "人次到岗，累计引水" + inflow + "格。",papers:water});
+    }
+  }
+  const volunteers = mail.filter((e) => e.tag === "cover_report" || e.trainingAction === "dispatch" || e.tableReceipt);
+  const story = volunteers.at(-1);
+  if (story) {
+    const action = story.tableReceipt ? "把晚桌签到抄给了你" : story.trainingAction ? "送来了盲校实习签" : "写来自己替人签班的回执";
+    rows.push({line:"第" + story.day + "天，" + story.from + action + "。", papers:[story]});
+  }
+  return rows;
+}

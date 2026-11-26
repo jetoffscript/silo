@@ -84,6 +84,20 @@ async function play(seed, opening, policy, width) {
     assert.deepEqual(errors,[]);
     const title = await page.locator(".outcome-title").innerText();
     const lastBrief = await page.locator("#brief").innerText();
+    const revisit = page.getByRole("button",{name:/^回到第\d+天/});
+    if (seed % 2 === 0 && await revisit.count()) {
+      const label = await revisit.innerText();
+      const [,day,hour] = label.match(/第(\d+)天 (\d+:\d+)/);
+      await worldChange(() => revisit.click());
+      assert.equal(await page.locator("#day").innerText(), "第 " + day + " 天");
+      assert.equal(await page.locator("#clock").innerText(), hour);
+      counters.revisited = label;
+      let remaining = 80;
+      while (!(await page.locator(".outcome-title").isVisible())) {
+        assert(remaining-- > 0, "回到交班现场后未能再次结算");
+        await worldChange(() => page.locator("#step").click());
+      }
+    }
     await worldChange(() => page.getByRole("button",{name:"同一开局再试"}).click());
     await page.waitForFunction(()=>document.getElementById("clock").textContent==="08:00");
     const brief = await page.locator("#brief").innerText();

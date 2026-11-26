@@ -4,6 +4,7 @@
 import { painter, personSprite } from "./sprites.js";
 import { TILE, departments } from "./rooms.js";
 import { lightingPhase, lightLayer } from "./shift-light.js";
+import { walkFrame } from "./stride.js";
 const eq = (a, b) =>
   a && b && a.floor === b.floor && a.x === b.x && a.y === b.y;
 const valid = (p, map) =>
@@ -190,7 +191,7 @@ export class EncounterView {
         x: a.x + (b.x - a.x) * (tick - j),
         y: a.y + (b.y - a.y) * (tick - j),
         dir,
-        phase: !eq(a, b) ? (Math.floor(tick * 2) % 2) + 1 : 0,
+        phase: walkFrame(tick, a, b),
       };
     });
     const g = this.g,

@@ -224,7 +224,7 @@ def independent_check(game, job):
 
 
 def query(game, name, text):
-    if not re.search(r'盲校|盲表|校表|校零|压力表|支援课|学徒|带徒弟|师徒|培训|实习|学会|独立(?:验|销|签|复测)|销(?:了|过).*工单', text):
+    if not re.search(r'开封|报压|参考读数|盲校|盲表|校表|校零|压力表|支援课|学徒|带徒弟|师徒|培训|实习|学会|独立(?:验|销|签|复测)|销(?:了|过).*工单', text):
         return None
     if not re.search(r'[？?]|能不能|怎么样|做过|教了什么|学了什么|学会|哪一|亲眼|亲自', text):
         return None
@@ -237,13 +237,16 @@ def query(game, name, text):
         if m['tag'] in ('training_witness', 'training_pass') and (day is None or m['day'] == day)
     ]
     asks_for_ticket = re.search(r'工单|泵房.*(?:签|复测|接单)', text)
-    names_blind_trial = re.search(r'盲校|盲表|支援课', text)
+    names_blind_trial = re.search(r'盲校|盲表|支援课|开封|报压|参考读数', text)
     asks_about_class = re.search(r'培训|实习|师徒|校表课|校零课', text)
     if not asks_for_ticket and (names_blind_trial or exams and asks_about_class):
         other_exam = None
         for exam in exams:
             if all(n in exam['text'] for n in named):
-                return f"第{exam['day']}天{exam['time']}我在工具间。{exam['text']}", exam['id']
+                answer = f"第{exam['day']}天{exam['time']}我在工具间。{exam['text']}"
+                if re.search(r'下次|以后|将来|明天', text) and re.search(r'带别人|带徒|教别人|当师傅|当教练',text):
+                    answer += '我能确认的就是这次盲校。下次谁到场带班，还要等实习班的安排和实际验收。'
+                return answer, exam['id']
             if other_exam is None:
                 other_exam = exam
         if other_exam:

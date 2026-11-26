@@ -22,6 +22,7 @@ from pixel_facilities import facility_records
 from pixel_space import MAP_VERSION
 from pixel_perspective import mayor_view
 from pixel_mail import compose
+import pixel_choice
 from pixel_campaign import Campaign
 from pixel_notebook import resident_notebook
 
@@ -51,6 +52,15 @@ class Residents:
     def delegation_choice(self, messages, seed):
         return self.sample_action(messages, seed)
 
+    def menu_choice(self, messages, seed):
+        def select():
+            if self.model is None:
+                self.model = load_responder()
+            if not hasattr(self.model,'tokenizer'):
+                return self.model.sample_action(messages,seed)
+            return pixel_choice.choose(self.model,messages,seed)
+        return self.worker.submit(select).result()
+
     def private_reply(self, name, letter, context):
         return compose(self, name, letter, context)
 
@@ -71,6 +81,7 @@ def write_checkpoint(path, data):
 class Session:
     def __init__(self, path, offline=False, endpoint=None, *, campaign_entry=False):
         self.path = path
+        self.crossroad = None
         self.live_model = not offline
         self.model = Residents(endpoint) if self.live_model else None
         self.model_label = "模型 API · " + endpoint.model if endpoint else "本机模型"
@@ -122,7 +133,10 @@ class Session:
             snapshot['backend'] = self.model_label
         if not self.live_model and snapshot['mode'] == 'shift':
             snapshot.update(orders=[], backend='本机模型未启用')
-        return dict(snapshot, liveModel=self.live_model, resumed=self.resumed, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
+        crossroad = None
+        if self.crossroad and snapshot.get('outcome'):
+            crossroad = {k:v for k,v in self.crossroad.items() if k != 'world'}
+        return dict(snapshot, crossroad=crossroad, liveModel=self.live_model, resumed=self.resumed, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
 
     def notebook(self, name, revision):
         if self.perspective != 'observer':
@@ -134,6 +148,7 @@ class Session:
         return resident_notebook(self.world, name)
 
     def restore(self, data):
+        self.crossroad = data.get('crossroad')
         if data['mode']=='shift':
             return Shift(data['world']['game']['decision_seed'],self.model,data['world'])
         result=Campaign.restore(data['world'])
@@ -141,12 +156,26 @@ class Session:
 
     def attach_residents(self, world):
         world.responder = self.model.private_reply if self.live_model else None
-        world.decider = getattr(self.model, 'delegation_choice', None)
+        selector = 'menu_choice' if world.data['mapVersion'] >= 3 else 'delegation_choice'
+        world.decider = getattr(self.model, selector, None)
         world.model_label = self.model_label
+        world.on_civic_meeting = self.remember_meeting
         return world
 
+    def remember_meeting(self, world):
+        resolution = world.data['resolution']
+        petition = world.data['petition']
+        if resolution and resolution['day'] == world.day:
+            kind, reason = 'resolution', '两把钥匙交接前'
+        elif petition and petition['day'] == world.day:
+            kind, reason = 'petition', '收到跨层联名时'
+        else:
+            return
+        self.crossroad = dict(kind=kind, label=reason, day=world.day, hour=world.hour, world=world.dump())
+
     def dump(self):
-        return dict(mode='shift' if isinstance(self.world, Shift) else 'campaign',world=self.world.dump())
+        return dict(mode='shift' if isinstance(self.world, Shift) else 'campaign',world=self.world.dump(),
+                    crossroad=self.crossroad)
 
     def action(self, cmd):
         if not isinstance(cmd,dict):
@@ -165,14 +194,21 @@ class Session:
                 raise ValueError('请选择一位居民。')
         if kind=='advance' and cmd.get('target') not in ('shift','day','step'):
             raise ValueError('请选择推进目标。')
-        before = deepcopy(self.dump())
+        before = self.dump()
+        if isinstance(self.world,Shift):
+            before['world'] = deepcopy(before['world'])
         old_perspective = self.perspective
         if kind == 'perspective':
             value = cmd.get('value')
             if value not in ('observer', 'mayor'):
                 raise ValueError('请选择旁听或市长视角。')
             self.perspective = value
+        elif kind == 'revisit':
+            if not isinstance(self.world,Campaign) or not self.world.data['outcome'] or not self.crossroad:
+                raise ValueError('结束的任期才可回到记录中的交班现场。')
+            self.world = self.attach_residents(Campaign.restore(self.crossroad['world']))
         elif kind == 'retry' and isinstance(self.world, Campaign):
+            self.crossroad = None
             last = self.world.data
             opening = 'oldworks' if 'machineWear' in last else 'rupture' if last['damage'] is not None else 'routine'
             self.world = self.attach_residents(Campaign(last['seed'], opening=opening, map_version=last['mapVersion']))
@@ -190,6 +226,7 @@ class Session:
                 self.world=Shift(seed,self.model,map_version=MAP_VERSION)
             else:
                 raise ValueError('未知开局。')
+            self.crossroad = None
         elif kind=='save':
             write_checkpoint(self.path, self.dump())
         elif kind=='load':
@@ -201,6 +238,11 @@ class Session:
                 raise ValueError('这份首班存档使用本机模型。可查阅原记录，或新开十天任期。')
             try:
                 self.world.act(cmd)
+                if isinstance(self.world,Campaign) and kind in ('order','prioritize') and (
+                        not self.crossroad or self.crossroad['kind'] == 'order'):
+                    prev = before['world']
+                    self.crossroad = dict(kind='order', label='上一张调度单签发前',
+                                          day=prev['day'], hour=prev['hour'], world=prev)
             except Exception:
                 self.world=self.restore(before)
                 raise
