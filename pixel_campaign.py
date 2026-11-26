@@ -21,6 +21,7 @@ from pixel_mail import physical_request
 from pixel_equipment import inspect_with_lamp
 import pixel_waterwork
 import pixel_walk
+import pixel_checkin
 import pixel_whereabouts
 import pixel_rest
 import pixel_pursuits
@@ -453,6 +454,10 @@ class Campaign:
             if request is not None:
                 pixel_delegation.accept_request(self, msg, request)
                 continue
+            original_text = text
+            paper = self.data['log'][int(msg['source'][1:])-1] if msg.get('source') else None
+            if paper:
+                text = pixel_correspondence.anchor_dates(text, paper['day'], self.day)
             p = self.people[n]
             context = [
                 f"我是{ROSTER[n]['部门']}的{ROSTER[n]['岗位']}。{p['priority']}",
@@ -460,12 +465,15 @@ class Campaign:
                 f"欠我{p['debt']}班轮休，精力{p['energy']}。",
                 *recall([f"〔{m['basis']}〕{m['text']}" for m in p['memory'] if m['basis'] not in ('市长来信','本人去信')], text),
             ]
+            if paper and paper['day'] != self.day:
+                context.append(f"这封信写于第{paper['day']}天{paper['time']}。信里的相对日期以写信日为准。")
             chain = []
             if msg.get('replyTo'):
                 parent = pixel_correspondence.addressed_letter(self, n, msg['replyTo'])
                 chain = pixel_correspondence.history(self, n, parent)
                 context.extend('这串来往信件：' + e['from'] + '写给' + e['to'] + '：“' + shorten(e['text'], 320) + '”'
                                for e in reversed(chain[:4]))
+            personal_topic = None
             errand = physical_request(text, p['place'])
             grounded = pixel_correspondence.request_receipt(self, msg, chain)
             if grounded is None:
@@ -494,6 +502,10 @@ class Campaign:
             if grounded is None:
                 grounded = pixel_dissent.query(self,n,text)
             if grounded is None:
+                personal_topic = pixel_checkin.reply(self, n, text, chain)
+                if personal_topic:
+                    grounded = personal_topic[:2]
+            if grounded is None:
                 grounded = personal_answer(n, p, text, self.day, self.hour, msg.get('source'))
             if grounded is None:
                 grounded = witnessed_answer(n,p,text,self.day)
@@ -515,11 +527,11 @@ class Campaign:
             elif re.search(r'水|泵|检修', text) and self._recent(n, 'dry'):
                 answer = '我亲眼看见水位落到红线。请派人来清水渠的滤网。'
             else:
-                answer = f"你写的“{shorten(text, 32)}”我收到了。我在{p['place']}，正{p['activity']}。"
+                answer = f"你写的“{shorten(original_text, 32)}”我收到了。我在{p['place']}，正{p['activity']}。"
             origin = '本人记录' if grounded is not None else '本地规则'
             if self.responder and grounded is None:
                 try:
-                    result = self.responder(n, text, context)
+                    result = self.responder(n, original_text, context)
                 except Exception:
                     # 模型是可选的措辞接口，故障时仍按收件人所知回信并继续走钟。
                     result = None
@@ -532,6 +544,8 @@ class Campaign:
             self.data['reply_backend'] = origin
             letter = self._letter(n, MAYOR, answer)
             letter['backend'] = origin
+            if personal_topic:
+                letter['topicSelection'] = personal_topic[2]
             if msg.get('source'):
                 letter['replyTo'] = msg['source']
             if grounded and grounded[1]:

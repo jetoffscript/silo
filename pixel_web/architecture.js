@@ -487,8 +487,14 @@ function renderFixture(g, fixture, size, a) {
         g.r(dx - 1, end - 1, 7, 4, "#4c6256");
       }
       break;
-    // A board and a lamp rack are always drawn in the environment layer,
-    // which owns their public state and their click targets.
+    // The fixed frames remain recognisable in a historical scene. Papers and
+    // portable lamps belong to the live environment, which owns their records.
+    case "board":
+      a.bulletin(g, "frame", x + 5, y + 2);
+      break;
+    case "lamp-rack":
+      a.paintLampRack(g, xx, yy, ww, []);
+      break;
   }
 }
 

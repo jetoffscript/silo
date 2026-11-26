@@ -70,7 +70,7 @@ def write_checkpoint(path, data):
     with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as out:
         temp = Path(out.name)
         try:
-            json.dump(data, out, ensure_ascii=False, separators=(',', ':'))
+            out.write(json.dumps(data, ensure_ascii=False, separators=(',', ':')))
             out.flush()
             os.fsync(out.fileno())
             os.replace(temp, path)
@@ -104,8 +104,9 @@ class Session:
             except (KeyError, OSError, TypeError, ValueError, AttributeError) as error:
                 print(f'自动现场无法读取，可从游戏里读取手动存档。{error}', flush=True)
 
-    def state(self):
-        snapshot = self.world.snapshot()
+    def state(self, snapshot=None):
+        if snapshot is None:
+            snapshot = self.world.snapshot()
         if isinstance(self.world, Campaign):
             data = self.world.data
             if data['outcome'] and not data['outcome']['won']:
@@ -198,6 +199,7 @@ class Session:
         if isinstance(self.world,Shift):
             before['world'] = deepcopy(before['world'])
         old_perspective = self.perspective
+        snapshot = None
         if kind == 'perspective':
             value = cmd.get('value')
             if value not in ('observer', 'mayor'):
@@ -237,7 +239,7 @@ class Session:
             if not self.live_model and isinstance(self.world, Shift):
                 raise ValueError('这份首班存档使用本机模型。可查阅原记录，或新开十天任期。')
             try:
-                self.world.act(cmd)
+                snapshot = self.world.act(cmd)
                 if isinstance(self.world,Campaign) and kind in ('order','prioritize') and (
                         not self.crossroad or self.crossroad['kind'] == 'order'):
                     prev = before['world']
@@ -258,7 +260,7 @@ class Session:
                 raise
         self.rev+=1
         self.last=cmd
-        return self.state()
+        return self.state(snapshot)
 
 
 def serve(port, path, launch, offline=False, endpoint=None):

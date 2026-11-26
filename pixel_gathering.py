@@ -1,6 +1,8 @@
 """An open evening table advertised on a real board; each participant needs a source."""
 import re
 
+import pixel_invite_choice
+
 from pixel_society import ON_DUTY, WISHES, requested_day
 from pixel_space import position
 from pixel_table_talk import share_experience
@@ -247,25 +249,55 @@ def plan_departure(game):
     if not active:
         return groups
     for name, person in game.people.items():
+        known = []
+        for t in active:
+            shared = set(t['shared'].values())
+            notes = [n for n in person['memory'] if is_invitation(game,n,t,shared)]
+            if notes:
+                known.append((t,notes))
+        by_place = {t['place']:(t,notes[-1]) for t,notes in known}
+        requests = pixel_invite_choice.read(game,name,known)
+        for place, request in requests.items():
+            if place not in by_place and request['named']:
+                note = next(m for m in person['memory'] if m['source'] == request['source'])
+                by_place[place] = (dict(place=place, source=request['source'], visitOnly=True),note)
         options = []
-        for table in active:
-            note = evidence(game, person, table)
-            if note:
-                score, inputs, reason = consider(game, name, table, note)
-                options.append((score, table, note, inputs, reason))
-        eligible = [(score, t['source']) for score, t, *_ in options if score is not None and score >= 0]
-        winner = max(eligible)[1] if eligible else None
+        for table, note in by_place.values():
+            place = table['place']
+            score, inputs, reason = consider(game, name, table, note)
+            request = requests.get(place)
+            if request:
+                inputs['addressedInvitation'] = request
+                if request['named']:
+                    reason += f"我收到的邀请点了我的名字，请我去{place}。"
+                    adjustment = max(-16, min(28, request['trust'] - 30))
+                else:
+                    reason += '这张邀请只点了别人。'
+                    adjustment = -20
+                if score is not None:
+                    score += adjustment
+            options.append((score, table, note, inputs, reason))
+        winner, method = pixel_invite_choice.choose(game, name, options, requests)
         for score, table, note, inputs, reason in options:
-            attending = table['source'] == winner
-            if attending:
-                groups[winner].append((name, note['source']))
-            decision = '我打算赴约。' if attending else ('我选了另一桌。' if winner else '这次我不去。')
+            place = table['place']
+            attending = place == winner
+            named_elsewhere = [where for where,r in requests.items() if r['named'] and where != place]
+            if attending and named_elsewhere:
+                reason += '我也读到了点我去' + '、'.join(named_elsewhere) + '的邀请。'
+            decision = '我打算赴约。' if attending else (f'我选了{winner}。' if winner else '这次我不去。')
             text = f"出发前我在{inputs['place']}。{reason}{decision}"
             proof = game._event('decision', name, '', text, place=inputs['place'], tableAction='attendance_choice',
-                                because=note['source'], considered=inputs, attending=attending, posting=table['source'])
+                                because=note['source'], considered=inputs, attending=attending, posting=table['source'],
+                                destination=place, choiceMethod=method)
             game._remember(name, 'table_departure', text, proof['id'])
             if attending:
-                pack_for_table(game,name,table,note,proof)
+                destination = next((t for t in active if t['place'] == place), None)
+                if destination is None:
+                    groups.setdefault('visits', []).append((name,place,proof['id']))
+                else:
+                    groups[destination['source']].append((name, note['source']))
+                if not table.get('visitOnly'):
+                    pack_for_table(game,name,table,note,proof)
     return groups
 
 
@@ -322,6 +354,11 @@ def compare_samples(game, table, sheet, people, guest=None):
 
 
 def meet(game, groups):
+    for name, place, source in groups.get('visits', []):
+        if game.people[name]['shift'] not in ON_DUTY:
+            game._move(name, place, '按收到的口信去找晚桌')
+            proof = game._action(name, f'我照口信到了{place}，这里今晚没开碰头桌。', 'table_visit')
+            proof.update(tableAction='visit_empty', because=source)
     for table in game.data['tables']:
         if table['source'] not in groups:
             continue
@@ -399,7 +436,8 @@ def query(game, person, question):
     room = next((room for room in ROOMS if room in question or room[2:] in question), None)
     sample_question = bool(re.search(r'样页|索引|样卡|纸样|样品|绳样|刻度条|手绘图', question))
     demonstration = sample_question and re.search(r'展示|摊开|拿出来|拿给|当场.*给.*看',question)
-    if not (re.search(r'碰头|晚桌|聚会|碰面会|散席', question) or room and demonstration) or not re.search(r'[?？]|有谁|哪些人|谁来|谁去|去了没|谁告诉|说了什么', question):
+    why = re.search(r'为什么|为何|怎么选|什么原因|怎么没去|怎么会去|怎么决定|如何权衡|怎么想的|什么让你|怎么取舍', question)
+    if not (re.search(r'碰头|晚桌|聚会|碰面会|散席', question) or room and (demonstration or why)) or not re.search(r'[?？]|有谁|哪些人|谁来|谁去|去了没|谁告诉|说了什么', question):
         return None
     day = requested_day(question, game.day)
     notes = [m for m in person['memory'] if day is None or m['day'] == day]
@@ -431,19 +469,20 @@ def query(game, person, question):
         return '我自己没有办这桌或收到那张邀请的记录。', None
     if (re.search(r'散席.*(?:拿走|取走|拿了|拿到)',question) or re.search(r'样纸|纸样|小样|样卡|样品|照样|拿样|晚桌带回',question)) and re.search(r'试|样纸|纸样|照样|拿样|拿走|取走|用|照着',question):
         return trial_answer(game,person,question)
-    if re.search(r'为什么|为何|怎么选|什么原因|怎么没去', question):
-        room = next((r for r in ROOMS if r in question), None)
+    if why:
         options = []
         for note in notes:
             if note['tag'] == 'table_departure':
                 event = game.data['log'][int(note['source'][1:]) - 1]
-                table = next(t for t in game.data['tables'] if t['source'] == event['posting'])
-                if not room or room == table['place']:
+                place = event.get('destination')
+                if not place:
+                    place = next((t['place'] for t in game.data['tables'] if t['source'] == event['posting']), None)
+                if not room or room == place:
                     options.append(note)
         if options:
             latest = options[-1]
             return latest['text'], latest['source']
-    asking_source = re.search(r'谁(?:告诉|邀请|捎话|转告)|亲眼(?:看|读)|听谁|托话|怎么知道|在哪.*(?:看见|读到)|通告.*(?:怎么说|写了什么)', question)
+    asking_source = re.search(r'谁(?:告诉|邀请|捎话|转告)|亲眼(?:看|读)|听谁|托话|怎么知道|从哪[里儿]?知道|在哪.*(?:看见|读到)|通告.*(?:怎么说|写了什么)', question)
     if asking_source:
         candidates = []
         for table in game.data['tables']:

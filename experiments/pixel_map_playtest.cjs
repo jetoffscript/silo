@@ -100,6 +100,43 @@ async function check(version, browser) {
     assert((await camera.evaluate((el) => el.scrollLeft)) < east / 3);
     await floor(2);
     assert(Math.abs((await camera.evaluate((el) => el.scrollLeft)) - east) < 2);
+    await action(page, () => page.locator("#step").click());
+    const noon = await action(page, () => page.locator("#step").click());
+    assert.equal(noon.time, "12:00");
+    const walkers = noon.people.filter((p) => p.route.length > 1).map((p) => p.name);
+    const replay = page.locator("#replay-path");
+    await replay.focus();
+    await page.keyboard.press("Enter");
+    const choices = page.locator(".crowd-pick button:not(.crowd-dismiss)");
+    assert.deepEqual((await choices.allTextContents()).sort(), walkers.sort());
+    await page.keyboard.press("Escape");
+    assert(await replay.evaluate((button) => button === document.activeElement));
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    assert.match(await page.locator("#route-status").innerText(), /^行程 · /);
+    await page.locator('#tabs [data-record-tab="live"]').click();
+    const history = page.locator(".encounter-link").first();
+    while (!(await history.count())) await page.locator("#journal .more").click();
+    await history.click();
+    const stage = page.locator(".encounter-stage canvas");
+    const atMeeting = await stage.evaluate((canvas) => canvas.toDataURL());
+    const replayMeeting = page.locator(".encounter-quote button");
+    await replayMeeting.click();
+    assert.notEqual(await stage.evaluate((canvas) => canvas.toDataURL()), atMeeting);
+    const id = await history.getAttribute("data-event");
+    const meeting = noon.events.find((event) => event.id === id);
+    for (let frame = 1; frame < meeting.approach[meeting.from].length; frame++)
+      await replayMeeting.press("Enter");
+    assert.equal(await stage.evaluate((canvas) => canvas.toDataURL()), atMeeting);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#clock").innerText(), noon.time);
+    await page.setViewportSize({width: 1366, height: 768});
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const controls = await page.locator("#step").boundingBox();
+    assert(controls.y >= 0 && controls.y + controls.height <= 768);
+    const nextShift = await action(page, () => page.locator("#step").click());
+    assert.equal(nextShift.time, "14:00");
     assert.deepEqual(errors, []);
     console.log(
       "V" +

@@ -2,6 +2,23 @@
 import re
 
 
+DATE_WORDS = re.compile(r'(?P<quote>“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’)|(?P<before>前天)|(?P<offset>[昨今明])(?P<part>[天日早晨晚夜])')
+
+
+def anchor_dates(text, written_day, reading_day):
+    if written_day == reading_day:
+        return text
+    def absolute(match):
+        if match['quote']:
+            return match[0]
+        if match['before']:
+            return f'第{written_day - 2}天'
+        day = written_day + {'昨': -1, '今': 0, '明': 1}[match['offset']]
+        part = {'早': '早上', '晨': '早上', '晚': '晚上', '夜': '夜里'}.get(match['part'], '')
+        return f'第{day}天{part}'
+    return DATE_WORDS.sub(absolute, text)
+
+
 def addressed_letter(game, name, source):
     if isinstance(source, str) and re.fullmatch(r'c[1-9]\d{0,8}', source):
         index = int(source[1:]) - 1

@@ -1,5 +1,7 @@
+import { mayorMail } from "./mail-search.js";
 import { appointment, eventKey, duePapers, appointmentResults } from "./reminders.js";
 import { lampBench, lampRack, publicLamps } from "./workshop.js";
+import { boardPapers } from "./bulletin.js";
 import {EncounterView,witnessed} from "./encounter.js";
 import { updatePerspective, showSource, termDocuments, closingAccounts } from "./perspective.js";
 import { SiloMap, portrait } from "./art.js";
@@ -173,6 +175,7 @@ async function act(cmd, opts = {}) {
   if (pending || !state) return false;
   if(!opts.continuous)returnToPresent();
   if (!opts.continuous) stop();
+  const initialFocus = document.activeElement;
   pending = true;
   controls();
   let ok = false;
@@ -222,13 +225,17 @@ async function act(cmd, opts = {}) {
     queuedEditor = null;
     controls();
     if (editor && ok && !ended()) compose(editor);
+    else if (!dialog.open && document.activeElement === document.body &&
+             initialFocus?.matches("button") && initialFocus.isConnected && !initialFocus.disabled) {
+      initialFocus.focus({preventScroll:true});
+    }
   }
   return ok;
 }
 function rememberReadingPosition() {
   if (!state) return;
   const reading = {mode:state.mode, seed:state.seed, revision:state.revision,
-    name:selected, floor:scene.floor, tab, day:recordDay, limit};
+    name:selected, floor:scene.floor, tab, day:recordDay, limit, mailQuery:$("mail-query").value};
   try {localStorage.setItem("silo-reading", JSON.stringify(reading));} catch {}
 }
 function previousReading(data) {
@@ -259,8 +266,13 @@ function apply(data, reset) {
     limit = 5;
     scene.select("");
     $("journal").replaceChildren();
+    $("mail-query").value = "";
+    $("mail-search").open = false;
   }
   $("people-count").textContent = `${state.people.length} 位居民`;
+  const modeTitle = state.mode === "shift" ? "接手排班" : "市长的十天";
+  $("mode-title").textContent = modeTitle;
+  document.title = "18 号地堡 · " + modeTitle;
   $("day").textContent = `第 ${state.day} 天`;
   $("clock").textContent = state.time;
   $("brief").textContent = state.briefing;
@@ -288,7 +300,7 @@ function apply(data, reset) {
       ? "任期结算"
       : "交接备忘";
   scene.update(state.people, reset, state.map, state.day + "/" + state.time, Boolean(run && run.mode !== "play"));
-  scene.setEnvironment(state.environment);
+  scene.setEnvironment(state.environment, state.board);
   scene.observe(state.events, state.day, state.time);
   if (reading) {
     if (data.people.some((p) => p.name === reading.name)) {
@@ -300,6 +312,10 @@ function apply(data, reset) {
     }
     if (["live", "inbox", "board", ...(selected ? ["follow"] : [])].includes(reading.tab)) {
       tab = reading.tab;
+    }
+    if (typeof reading.mailQuery === "string" && reading.mailQuery) {
+      $("mail-query").value = reading.mailQuery;
+      $("mail-search").open = true;
     }
     recordDay = Number(reading.day) || 0;
     limit = Math.max(5, Math.min(Number(reading.limit) || 5, data.events.length));
@@ -608,7 +624,8 @@ document.addEventListener("keydown", (e) => {
     !e.altKey &&
     !e.metaKey &&
     !e.ctrlKey &&
-    !e.target.closest("button,input,select,textarea,[contenteditable]") &&
+    !e.defaultPrevented && !e.isComposing &&
+    !e.target.closest("button,input,select,textarea,summary,a[href],[role=button],[contenteditable]") &&
     state
   ) {
     e.preventDefault();
@@ -783,6 +800,19 @@ $("record-day").onchange = () => {
   limit = 5;
   drawRecords();
 };
+$("mail-query").oninput = () => {
+  recordDay = 0;
+  limit = 5;
+  drawRecords();
+};
+$("mail-search").ontoggle = () => {
+  if (!$("mail-search").open && $("mail-query").value) {
+    $("mail-query").value = "";
+    recordDay = 0;
+    limit = 5;
+    drawRecords();
+  }
+};
 function followed(e) {
   const list = (v) =>
     Array.isArray(v)
@@ -811,9 +841,11 @@ function drawRecords() {
     tabs.append(b);
     if (id === activeTab) b.focus({preventScroll:true});
   }
+  $("mail-search").hidden = tab !== "inbox";
+  const search = tab === "inbox" ? $("mail-query").value.trim() : "";
   let list;
   if (tab === "board") list = state.board;
-  else if (tab === "inbox") list = state.inbox;
+  else if (tab === "inbox") list = mayorMail(state, search);
   else if (tab === "follow") list = state.events.filter(followed);
   else
     list = state.events.filter(
@@ -824,7 +856,7 @@ function drawRecords() {
         (x.kind === "report" && x.to === "市长"),
     );
   const root = $("journal");
-  const scope = [state.perspective, tab, tab === "follow" ? selected : "", recordDay].join("|");
+  const scope = [state.perspective, tab, tab === "follow" ? selected : "", recordDay, search].join("|");
   const previous = scope === root.dataset.scope ? [...root.querySelectorAll("details[open]")] : [];
   const opened = new Map();
   let focusedSummary, oldTop, readingId;
@@ -866,7 +898,7 @@ function drawRecords() {
         {
           follow: `还没有记录到${selected}参与的交谈、信件或动作。`,
           live: "这里还没有现场记录。",
-          inbox: "市长桌上还没有来信。",
+          inbox: search ? "没有找到相符的往来信。" : "市长桌上还没有来信。",
           board: "公告栏上还没有张贴通告。",
         }[tab],
       ),
@@ -1401,12 +1433,7 @@ scene.onInspect=(kind,floor)=>{
   }
   const stage=env.board;
   showDialog(["","下层","中层","上层"][floor]+"换班板");
-  const tag={petition:"petition",resolution:"resolution",takeover:"resolution"}[stage];
-  const place = ["", "下层换班板", "中层换班板", "上层换班板"][floor];
-  const local = state.board.filter((entry) => !entry.postedAt || entry.postedAt === place);
-  const priority = tag && local.findLast((entry) => entry.tag === tag);
-  if (priority) body.append(objectRecord(priority));
-  for (const entry of local.filter((entry) => entry !== priority).slice(-3).reverse()) {
+  for (const entry of boardPapers(state.board, floor, stage)) {
     body.append(objectRecord(entry));
   }
   if(stage==="takeover"){
@@ -1416,7 +1443,7 @@ scene.onInspect=(kind,floor)=>{
   if(!body.children.length)body.append(el("p","dialog-hint","换班板上还没有公开记录。"));
 };
 function objectRecord(e){const quote=el("blockquote","object-record");quote.append(el("p","",e.text),el("footer","",e.from+"　　第 "+e.day+" 天 "+e.time));return quote;}
-function newGame(initial = "shift") {
+function newGame(initial = state?.mode || "campaign") {
   if (pending) return;
   if(!$("entry").hidden)dismissEntry();
   showDialog("新开局");

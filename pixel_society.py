@@ -397,7 +397,7 @@ def question_event_groups(question):
         groups.append(MEAL_RECORDS)
     if re.search(r'交给|转交|递给|拿过|收下|交接物|接了什么|给你什么|给你东西', question):
         groups.append(TRANSFER_RECORDS)
-    if re.search(r'签到|点名|替岗|领钥匙|到岗|检修台', question):
+    if re.search(r'签到|点名|替岗|替班|接班|代班|领钥匙|到岗|检修台', question):
         groups.append(SHIFT_RECORDS)
     return groups
 
@@ -649,8 +649,17 @@ def personal_answer(name, p, text, day, hour, question_source=None):
         return shift
     history = p['diary']
     if re.search(r'爽约|失约|没(?:去|来|赴约)|没能赴约|没赶上|放鸽子', text):
-        due = day - 1 if '昨天' in text else None
-        notes = [m for m in history if due is None or m['day'] == due]
+        due = requested_day(text, day)
+        others = [n for n in ROSTER if n != name and n in text]
+        def about(note):
+            return ((due is None or note['day'] == due)
+                    and all(n in note.get('participants', ()) or n in note['text'] for n in others))
+        if re.search(r'替|代班|接班|顶班', text) and others:
+            receipt = next((m for m in reversed(p['memory'])
+                            if m['tag'] in ('paid', 'cover', 'failed_cover', 'sent:failed_cover') and about(m)), None)
+            if receipt:
+                return f"我自己留的交班记录是第{receipt['day']}天{receipt['time']}，{receipt['text']}", receipt['source']
+        notes = [m for m in history if about(m)]
         sent = [
             m
             for m in notes

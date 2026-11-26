@@ -7,6 +7,7 @@ import {
 } from "./crowd.js";
 import { planPassing, passingOffset } from "./passing.js";
 import { markFollowPath } from "./follow-route.js";
+import { boardPapers } from "./bulletin.js";
 import { roomPlan, RoomWatch } from "./room-watch.js";
 import { walkFrame } from "./stride.js";
 import { lightingPhase, lightLayer } from "./shift-light.js";
@@ -62,6 +63,23 @@ function dutyLabel(event) {
   if (text === "留在原岗") return "原岗";
   return "";
 }
+function arrangeClock(scroll, roomPanel) {
+  const monitor = scroll.parentElement;
+  const clock = monitor.querySelector(".timebar");
+  const floors = monitor.querySelector(".floor-controls");
+  const desktop = matchMedia("(min-width: 761px)");
+  function place() {
+    const follow = monitor.querySelector(".follow-bar");
+    const active = (clock.contains(document.activeElement) || follow?.contains(document.activeElement))
+      && document.activeElement;
+    if (desktop.matches) floors.before(clock);
+    else roomPanel.after(clock);
+    if (follow) clock.after(follow);
+    if (active) active.focus({ preventScroll: true });
+  }
+  desktop.addEventListener("change", place);
+  place();
+}
 export class SiloMap {
   constructor(canvas, container, tags, onPick) {
     this.canvas = canvas;
@@ -92,6 +110,7 @@ export class SiloMap {
       this.onPick(name);
       if (keyboard) this.buttons.get(name)?.focus({ preventScroll: true });
     });
+    arrangeClock(canvas.parentElement.parentElement, this.roomWatch.panel);
     this.canvas.addEventListener("click", (event) => {
       const name = this.roomUnderPointer(event);
       if (name) this.inspectRoom(name);
@@ -424,7 +443,7 @@ export class SiloMap {
     this.objects.replaceChildren(...(this.objectButtons.get(f) || []));
     this.container.dataset.floor = String(f);
   }
-  setEnvironment(environment) {
+  setEnvironment(environment, postings = []) {
     if (!this.mapData) return;
     const env = environment
         ? {
@@ -433,6 +452,8 @@ export class SiloMap {
             wilted: environment.wilted,
             harvestedLossToday: environment.harvestedLossToday,
             board: environment.board,
+            mayorNotices: [1, 2, 3].map(floor =>
+              boardPapers(postings, floor, environment.board).filter(e => e.from === "市长" && e.tag === "notice").length),
             lamps: environment.lamps,
           }
         : null,

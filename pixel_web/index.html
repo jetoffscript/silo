@@ -22,7 +22,7 @@
           ></span>
           <div class="brand-text">
             <h1>18 号地堡</h1>
-            <span>市长的十天</span>
+            <span id="mode-title">市长的十天</span>
           </div>
         </div>
         <nav class="file-menu" aria-label="游戏档案">
@@ -148,6 +148,10 @@
               <select id="record-day" aria-label="按游戏日期查记录" hidden></select>
             </div>
           </div>
+          <details id="mail-search" hidden>
+            <summary>查往来信</summary>
+            <input id="mail-query" type="search" aria-label="按姓名或原话查市长往来信" placeholder="姓名或原话" maxlength="160" />
+          </details>
           <div id="journal"></div>
         </section>
       </div>

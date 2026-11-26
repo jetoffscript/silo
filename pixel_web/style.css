@@ -1641,3 +1641,36 @@ form button[type="submit"],
 .room-tools:empty, .room-receipt:empty { display: none; }
 .room-tools { display: flex; flex-wrap: wrap; gap: .25rem; }
 .room-receipt { flex-basis: 100%; font-size: .9rem; color: #e9ddc2; }
+
+@media (min-width: 761px) {
+  .monitor > .timebar {
+    border-top: 0;
+    border-bottom: 1px solid var(--edge);
+  }
+}
+@media (min-width: 1250px) {
+  .monitor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .monitor > * { grid-column: 1 / -1; }
+  .monitor > .panel-head {
+    grid-area: 1 / 1;
+    padding-inline: 14px;
+  }
+  .monitor > .timebar {
+    grid-area: 1 / 2;
+    min-height: 0;
+    padding: 7px 12px;
+    border-left: 1px solid var(--edge);
+  }
+  .monitor:has(.encounter-view:not([hidden])) > .panel-head { grid-column: 1 / -1; }
+}
+@media (min-width: 761px) and (max-height: 850px) {
+  .mast-inner { min-height: 62px; }
+  main { padding-top: 16px; }
+}
+
+#mail-search { margin: .4rem 1rem; }
+#mail-search summary { cursor: pointer; width: fit-content; }
+#mail-query { width: min(100%, 24rem); margin: .4rem 0; padding: .45rem; font: inherit; }

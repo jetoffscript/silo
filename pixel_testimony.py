@@ -105,6 +105,11 @@ def reply(game, who, text):
             selected = options.get(choice,selected)
         except Exception:
             pass
+    if (re.search(r'亲眼|自己看见|(?:你|本人)(?:当时)?在场|本人看过',text)
+            and selected['basis'] in ('公开原文','约定或意向','居民来信','亲读','转述')):
+        detail = shorten(selected['text'], 180).rstrip('。')
+        return (f"第{selected['day']}天我有一条{selected['basis']}的记录：“{detail}”。"
+                "我没有亲历记录能确认后来是否办成。", selected['source'])
     intro = {'亲历':'我在场，自己记下的是', '本人去信':'我当时亲自写的是',
              '亲读':'我亲自读到的是', '转述':'这是别人告诉我的'}.get(selected['basis'],'我手上留的一条是')
     return f"第{selected['day']}天{selected.get('time','')}，{intro}：“{shorten(selected['text'],180)}”",selected['source']

@@ -35,3 +35,16 @@ class MorningDesk(unittest.TestCase):
         before = g.dump()
         g.snapshot()
         self.assertEqual(before,g.dump())
+
+    def test_before_roll_the_standing_loan_points_to_its_signed_original(self):
+        g = Campaign(18, map_version=3)
+        g.act({'type':'order', 'id':'extend'})
+        paper = next(e for e in g.data['log'] if e.get('loanEnd')==3)
+        g.act({'type':'advance', 'target':'day'})
+        self.assertEqual((g.day,g.hour),(2,8))
+        lead = g.snapshot()['deskLead']
+        self.assertEqual(lead['source'], paper['id'])
+        self.assertIn('点名',lead['text'])
+        g.act({'type':'order','id':'cancel_loan'})
+        changed = g.snapshot()['deskLead']
+        self.assertNotEqual(changed and changed['source'],paper['id'])

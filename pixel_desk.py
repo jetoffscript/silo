@@ -18,6 +18,12 @@ def morning_lead(game, job):
         if original['day'] < game.day and original['from'] == '市长':
             task = '补休' if vow['kind'] == 'rest' else '回原岗'
             return dict(text=f"你答应{vow['to']}今天{task}。晚班要凭实际签收核对。", source=original['id'], label='翻出原话')
+    if game.hour < 9 and d['loan_mode'] == 'extend' and game.day <= d['loan_end']:
+        paper = next((e for e in reversed(d['log']) if e.get('loanMode') == 'extend'
+                      and e['from'] == '市长' and e.get('loanEnd') == d['loan_end']), None)
+        if paper and paper['day'] < game.day:
+            return dict(text='借班单还在生效。想让人今天留在原岗，要在这次点名前撤单。',
+                        source=paper['id'], label='看原排班')
     for table in reversed(d['tables']):
         poster = d['log'][int(table['source'][1:])-1]
         if table['day'] == game.day and poster['day'] < game.day and not table['finished']:
@@ -28,7 +34,9 @@ def morning_lead(game, job):
         if last_use and last_use.get('day') == game.day - 1:
             return dict(text=f"{lamp['makers']}修的手灯昨天用来复测{last_use['job']}。现在留在检修台。",
                         source=last_use['source'], object='bench-lamps', slip=lamp['source'], label='查看检修台')
-        if not last_use and (age in (1, 4) or any(w in job for w in ('照明','应急灯'))):
+        first_lamp = lamp is d['workshop'][0]
+        needed = any(w in job for w in ('灯','照明'))
+        if not last_use and ((first_lamp and age == 1) or needed):
             if age == 1:
                 text = f"{lamp['makers']}昨晚试亮了一盏手灯，已签名挂在工具间。"
             else:

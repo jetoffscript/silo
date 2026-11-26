@@ -55,7 +55,7 @@ def dispatch(game):
     else:
         text = '晚班还休簿：今天无人待还休，两名替班员各照原班。'
     if waiting:
-        text += '本次没有接成的班：' + '、'.join(waiting) + '。'
+        text += '市政派出的替班员未接：' + '、'.join(waiting) + '。'
     receipt = game._letter('市政排班室','市长',text,'rest_report')
     receipt.update(socialAction='municipal_relief', assignments=done)
     if done:

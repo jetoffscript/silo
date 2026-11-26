@@ -7,6 +7,7 @@ import {
   paintBenchLamps,
 } from "./workshop.js";
 import { paintHarvest, paintRepairQueue } from "./stock.js";
+import { paintMayorNotices } from "./bulletin.js";
 import { paintArchitecture, paintFlumeWater } from "./architecture.js";
 import { painter, random } from "./sprites.js";
 import {
@@ -507,6 +508,8 @@ export function buildFloor(data, width, height) {
       pipe,
       gauge,
       pressureVessel,
+      bulletin,
+      paintLampRack,
     });
     return { canvas, signs };
   }
@@ -1038,9 +1041,10 @@ function bulletin(g, stage, x, y) {
   // Pinned memo, long petition, sealed resolution and handed-over keys have
   // distinct silhouettes and line patterns even on a monochrome display.
   const w = 43,
-    h = stage === "routine" ? 17 : 25;
+    h = stage === "routine" || stage === "frame" ? 17 : 25;
   block(g, x, y, w, h, "#8c7858", "#554d3c", "#28372d", "#c2b394");
   g.r(x + 3, y + 3, w - 6, h - 7, "#706347");
+  if (stage === "frame") return;
   if (stage === "routine") {
     paper(g, x + 6, y + 4);
     paper(g, x + 18, y + 5);
@@ -1188,6 +1192,9 @@ export function environmentLayer(data, width, height, env) {
       y = boardFixture ? boardFixture.y * TILE + 2 : (site.y - 2) * TILE - 3;
 
     bulletin(g, env.board, x, y);
+    const posted = env.mayorNotices?.[data.floor - 1] || 0;
+    if (posted)
+      paintMayorNotices(g, x + 30, y + (env.board === "routine" ? 4 : 10), posted);
     const label = {
       routine: "本层换班板",
       petition: "公开联名申诉",
@@ -1200,7 +1207,7 @@ export function environmentLayer(data, width, height, env) {
       y: y - 3,
       w: 43,
       h: 30,
-      label: "查看" + label,
+      label: "查看" + label + (posted ? `，${posted}份市长通告` : ""),
     });
   }
   const rooms = {"lamp-rack": "机械部工具间", "bench-lamps": lampBench, backlog: lampBench,

@@ -108,7 +108,7 @@ export class EncounterView {
     this.quote = node("p");
     this.play = node("button", "small-quiet", "重播这次路遇");
     this.play.type = "button";
-    this.play.onclick = () => this.rewind();
+    this.play.onclick = () => this.rewind(true);
     this.dialogue.append(this.place, this.quote, this.play);
     this.root.append(this.info, this.stage, this.dialogue);
     this.root.addEventListener("keydown", (e) => {
@@ -157,9 +157,13 @@ export class EncounterView {
     this.rewind();
     return true;
   }
-  rewind() {
+  rewind(advance = false) {
     cancelAnimationFrame(this.raf);
     this.start = performance.now();
+    const length = this.tracks?.[0].length || 1;
+    this.stillTick = matchMedia("(prefers-reduced-motion: reduce)").matches && advance
+      ? ((this.stillTick ?? length - 1) + 1) % length
+      : length - 1;
     this.draw();
   }
   draw() {
@@ -167,13 +171,16 @@ export class EncounterView {
     if (!e) return;
     const traj = this.tracks,
       max = traj ? traj[0].length - 1 : 0,
+      reduced = matchMedia("(prefers-reduced-motion: reduce)").matches,
       tick = Math.min(
         max,
-        matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? max
-          : (performance.now() - this.start) / 420,
+        reduced ? this.stillTick : (performance.now() - this.start) / 420,
       );
     const end = tick >= max;
+    const replayLabel = reduced
+      ? end ? "从第一步看" : `下一步（${tick + 2} / ${max + 1}）`
+      : "重播这次路遇";
+    if (this.play.textContent !== replayLabel) this.play.textContent = replayLabel;
     const poses = e.positions.map((p, i) => {
       const rest = i ? "west" : "east";
       if (end) {
@@ -216,7 +223,7 @@ export class EncounterView {
       const x = (p.x - this.left + 0.5) * TILE + (overlap ? (i ? 5 : -5) : 0),
         y = (p.y - this.top + 0.72) * TILE;
       g.oval(Math.round(x), Math.round(y), 7, 2, i ? "#bbcfaa" : "#f0cf81");
-      personSprite(g, i ? e.to : e.from, x, y, p.phase, p.dir);
+      personSprite(g, i ? e.to : e.from, x, y, p.phase, p.dir, end ? (i ? "listen" : "speak") : "");
       tag.style.left = (x / c.width) * 100 + "%";
       const closePair =
         Math.abs(other.x - p.x) < 1.7 && Math.abs(other.y - p.y) < 1.7;
@@ -225,7 +232,7 @@ export class EncounterView {
       tag.style.top = ((y + (below ? 4 : -25)) / c.height) * 100 + "%";
       tag.classList.toggle("below", below);
     }
-    if (!end) this.raf = requestAnimationFrame(() => this.draw());
+    if (!reduced && !end) this.raf = requestAnimationFrame(() => this.draw());
   }
   close() {
     if (!this.event) return;

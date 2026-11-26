@@ -29,6 +29,7 @@ class SameShift(unittest.TestCase):
         self.assertEqual(proof['because'],request['reply'])
         municipal=next(e for e in g.data['log'] if e['day']==3 and e.get('socialAction')=='municipal_relief')
         self.assertTrue(any(a['source']==proof['id'] for a in municipal['assignments']))
+        self.assertIn('市政派出的替班员未接',municipal['text'])
         self.assertEqual(sum(e.get('because')==request['reply'] for e in g.data['log']),1)
         remembered=dealing(payer,'苏牧')
         self.assertEqual(remembered[:2],('kept','替班'))
