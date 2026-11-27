@@ -1214,6 +1214,8 @@ form button[type="submit"],
   }
   .file-menu {
     margin-left: auto;
+    max-width: 100%;
+    flex-wrap: wrap;
   }
   .file-menu select {
     max-width: 7em;

@@ -1094,6 +1094,8 @@ class Campaign:
         pixel_correspondence.send_receipts(self)
         if self.hour == 16 and (listener := getattr(self, 'on_civic_meeting', None)):
             listener(self)
+        if self.hour == HOURS[0] and (listener := getattr(self, 'on_morning', None)):
+            listener(self)
 
     def _walking_encounters(self, views):
         routes = {n: p['route'] for n, p in self.people.items()}

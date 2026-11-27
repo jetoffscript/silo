@@ -203,7 +203,7 @@ async function act(cmd, opts = {}) {
       persistAppointments();
     }
     if (opts.close && dialog.open) dialog.close();
-    apply(data, ["new", "load", "retry", "revisit"].includes(cmd.type));
+    apply(data, ["new", "load", "retry", "revisit", "rewind"].includes(cmd.type));
     if (opts.message) toast(opts.message);
     ok = true;
   } catch (e) {
@@ -455,6 +455,7 @@ function showOutcome() {
     body.append(file);
   }
   const actions = el("div", "dialog-actions");
+  if (state.rewindDays?.length) actions.append(button("回溯", "secondary", showRewind));
   const fork = state.crossroad;
   if (fork) {
     const label = "回到第" + fork.day + "天 " + String(fork.hour).padStart(2,"0") + ":00";
@@ -474,10 +475,27 @@ function showOutcome() {
   );
   body.append(actions);
 }
+function showRewind() {
+  showDialog("回溯");
+  body.append(el("p", "dialog-hint", "从这天早上重新决定。之后的信件、签单和居民记忆会一起撤回，手动存档会保留。"));
+  const actions = el("div", "dialog-actions");
+  for (const day of state.rewindDays) {
+    const label = (day === state.day ? "今天" : "昨天") + " · 第 " + day + " 天 08:00";
+    const choice = button(label, "secondary", () => act(
+      {type: "rewind", day}, {close: true, message: "已回到第 " + day + " 天早上，时钟已暂停。"}
+    ));
+    choice.setAttribute("data-busy", "");
+    actions.append(choice);
+  }
+  body.append(actions);
+}
 function controls() {
   if (!state) return;
   const over = ended() || (state.mode === "shift" && state.liveModel === false);
   $("save").disabled = pending;
+  $("rewind").hidden = state.mode !== "campaign" || !state.rewindDays;
+  $("rewind").disabled = pending || !state.rewindDays?.length;
+  $("rewind").title = state.rewindDays?.length ? "回到今天或昨天的早上" : "从下一个早晨开始记录";
   $("first-rollcall").disabled=pending||over;
   $("entry-skip").disabled=pending;
   $("load").disabled = pending || !state.canLoad;
@@ -1520,6 +1538,7 @@ function confirmAction(title, text, action, submitTitle, message) {
   body.append(actions);
 }
 $("new").onclick = () => newGame();
+$("rewind").onclick = showRewind;
 $("save").onclick = () =>
   state.canLoad
     ? confirmAction(

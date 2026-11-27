@@ -82,11 +82,14 @@ class Session:
     def __init__(self, path, offline=False, endpoint=None, *, campaign_entry=False):
         self.path = path
         self.crossroad = None
+        self.mornings = []
         self.live_model = not offline
         self.model = Residents(endpoint) if self.live_model else None
         self.model_label = "模型 API · " + endpoint.model if endpoint else "本机模型"
         self.world = (self.attach_residents(Campaign(18, opening='routine', map_version=MAP_VERSION))
                       if campaign_entry or not self.live_model else Shift(2010, self.model, map_version=MAP_VERSION))
+        if isinstance(self.world, Campaign):
+            self.remember_morning(self.world)
         self.rev = 0
         self.last = None
         self.perspective = "observer"
@@ -137,7 +140,8 @@ class Session:
         crossroad = None
         if self.crossroad and snapshot.get('outcome'):
             crossroad = {k:v for k,v in self.crossroad.items() if k != 'world'}
-        return dict(snapshot, crossroad=crossroad, liveModel=self.live_model, resumed=self.resumed, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
+        days = [morning['day'] for morning in reversed(self.mornings)] if isinstance(self.world, Campaign) else []
+        return dict(snapshot, crossroad=crossroad, rewindDays=days, liveModel=self.live_model, resumed=self.resumed, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
 
     def notebook(self, name, revision):
         if self.perspective != 'observer':
@@ -149,11 +153,15 @@ class Session:
         return resident_notebook(self.world, name)
 
     def restore(self, data):
-        self.crossroad = data.get('crossroad')
         if data['mode']=='shift':
-            return Shift(data['world']['game']['decision_seed'],self.model,data['world'])
-        result=Campaign.restore(data['world'])
-        return self.attach_residents(result)
+            world = Shift(data['world']['game']['decision_seed'],self.model,data['world'])
+            mornings = []
+        else:
+            world = self.attach_residents(Campaign.restore(data['world']))
+            mornings = data.get('mornings', [])
+        self.mornings = mornings
+        self.crossroad = data.get('crossroad')
+        return world
 
     def attach_residents(self, world):
         world.responder = self.model.private_reply if self.live_model else None
@@ -161,7 +169,12 @@ class Session:
         world.decider = getattr(self.model, selector, None)
         world.model_label = self.model_label
         world.on_civic_meeting = self.remember_meeting
+        world.on_morning = self.remember_morning
         return world
+
+    def remember_morning(self, world):
+        yesterday = [morning for morning in self.mornings if morning['day'] == world.day - 1]
+        self.mornings = yesterday + [world.dump()]
 
     def remember_meeting(self, world):
         resolution = world.data['resolution']
@@ -176,7 +189,7 @@ class Session:
 
     def dump(self):
         return dict(mode='shift' if isinstance(self.world, Shift) else 'campaign',world=self.world.dump(),
-                    crossroad=self.crossroad)
+                    crossroad=self.crossroad, mornings=self.mornings)
 
     def action(self, cmd):
         if not isinstance(cmd,dict):
@@ -209,11 +222,22 @@ class Session:
             if not isinstance(self.world,Campaign) or not self.world.data['outcome'] or not self.crossroad:
                 raise ValueError('结束的任期才可回到记录中的交班现场。')
             self.world = self.attach_residents(Campaign.restore(self.crossroad['world']))
+            self.mornings = [m for m in self.mornings if m['day'] <= self.world.day]
+        elif kind == 'rewind':
+            day = cmd.get('day')
+            morning = next((m for m in self.mornings if type(day) is int and m['day'] == day), None)
+            if not isinstance(self.world, Campaign) or morning is None:
+                raise ValueError('这一天没有可回溯的晨间记录。')
+            self.world = self.attach_residents(Campaign.restore(morning))
+            self.mornings = [m for m in self.mornings if m['day'] <= day]
+            if self.crossroad and self.crossroad['day'] >= day:
+                self.crossroad = None
         elif kind == 'retry' and isinstance(self.world, Campaign):
             self.crossroad = None
             last = self.world.data
             opening = 'oldworks' if 'machineWear' in last else 'rupture' if last['damage'] is not None else 'routine'
             self.world = self.attach_residents(Campaign(last['seed'], opening=opening, map_version=last['mapVersion']))
+            self.remember_morning(self.world)
         elif kind=='new':
             seed=cmd.get('seed')
             if seed is None or seed=='':
@@ -229,6 +253,9 @@ class Session:
             else:
                 raise ValueError('未知开局。')
             self.crossroad = None
+            self.mornings = []
+            if isinstance(self.world, Campaign):
+                self.remember_morning(self.world)
         elif kind=='save':
             write_checkpoint(self.path, self.dump())
         elif kind=='load':

@@ -49,6 +49,40 @@ async function check() {
       await page.unroute('**/api/action',handler);
       console.log(id,time,'写信时停表、提交成功');
     }
+    await page.locator('#rewind').click({timeout:3000});
+    await page.getByRole('button',{name:'今天 · 第 1 天 08:00',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('#clock').textContent==='08:00'&&!document.querySelector('#dialog').open);
+    const state = await (await page.request.get(url+'api/state')).json();
+    assert(!state.events.some(e=>e.text.includes('交接前请保留一张工签')));
+    await page.locator('[data-order=one]').click();
+    await page.waitForFunction(()=>document.querySelector('#toast').textContent==='正式指令已签发。');
+    console.log('第一天 08:00 通告和私信已撤回，市长重新签单成功');
+
+    await page.locator('#new').click();
+    await page.locator('#dialog select').selectOption('rupture');
+    await page.locator('#dialog input[type=number]').fill('18');
+    await page.locator('#dialog button[type=submit]').click();
+    await page.waitForFunction(()=>!document.querySelector('#dialog').open);
+    for (let step=0;step<25 && !(await page.locator('#dialog').isVisible());step++) {
+      const [response] = await Promise.all([
+        page.waitForResponse(r=>r.url().endsWith('/api/action')),
+        page.locator('#step').click(),
+      ]);
+      const next = await response.json();
+      await page.waitForFunction(time=>document.querySelector('#clock').textContent===time,next.time);
+    }
+    assert.equal(await page.locator('#dialog-title').textContent(),'任期结算');
+    await page.locator('#dialog').getByRole('button',{name:'回溯',exact:true}).click();
+    assert(await page.getByRole('button',{name:'今天 · 第 2 天 08:00'}).isVisible());
+    await page.getByRole('button',{name:'昨天 · 第 1 天 08:00'}).click();
+    await page.waitForFunction(()=>document.querySelector('#clock').textContent==='08:00'&&!document.querySelector('#dialog').open);
+    assert.equal((await page.locator('#day').innerText()).trim(),'第 1 天');
+    assert(await page.locator('[data-order=water]').isEnabled());
+    await page.setViewportSize({width:320,height:780});
+    const rewindBox = await page.locator('#rewind').boundingBox();
+    const newBox = await page.locator('#new').boundingBox();
+    assert(rewindBox.x>=0 && newBox.x+newBox.width<=320, '手机宽度应能触达整行档案按钮');
+    console.log('第二天败局可选今天或昨天，回到第一天后能下另一道命令');
   } finally {
     try {if(browser)await browser.close();}
     finally {service.kill();rmSync(slot,{recursive:true,force:true});}
