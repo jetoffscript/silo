@@ -5,16 +5,16 @@ import json
 from pathlib import Path
 
 from episodes import ROOT, advance
-from audit import verify
-from checkpoint import restore
-from council import WITH_REPORT
-from dispatch import END
-from game import Game, REPORT_REPLIES
-from handover import OPEN_MINUTE, CLOSE_MINUTE, WITH_COPY
-from inference import MODEL_ID, MODEL_REVISION, load_responder
-from reenact import reenact
-from replay import read_events
-from world import READER, SHIRLEY, WORKER
+from bunker.tools.audit import verify
+from bunker.simulation.checkpoint import restore
+from bunker.simulation.council import WITH_REPORT
+from bunker.simulation.dispatch import END
+from bunker.simulation.game import Game, REPORT_REPLIES
+from bunker.simulation.handover import OPEN_MINUTE, CLOSE_MINUTE, WITH_COPY
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, load_responder
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import read_events
+from bunker.simulation.world import READER, SHIRLEY, WORKER
 
 
 def play_branch(model, seed, archive, path, command):

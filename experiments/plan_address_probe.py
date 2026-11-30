@@ -2,8 +2,8 @@ from pathlib import Path
 import sys, io, json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from inference import load_responder
-from game import Game
+from bunker.agents.inference import load_responder
+from bunker.simulation.game import Game
 
 model = load_responder()
 path = Path("examples/私人待办/明确对象-改后.jsonl")

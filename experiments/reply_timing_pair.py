@@ -6,8 +6,8 @@ from pathlib import Path
 from desk_request_pair import (ROOT, FOLDER as SOURCE, CHECKPOINT, SENDER, RECIPIENT, POINT, TEXT,
                               Game, records, restore, reenact, outcomes, verify, wait_with_desk_request)
 from work_account_pair import FOLDER as BASELINE, isolated_draft, draft_data
-from checkpoint import restore_data, snapshot
-from inference import MODEL_ID, MODEL_REVISION, load_responder
+from bunker.simulation.checkpoint import restore_data, snapshot
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, load_responder
 
 FOLDER = ROOT / "examples/回信工时"
 CASES = ("改前", "改后")

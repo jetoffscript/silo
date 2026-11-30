@@ -6,12 +6,12 @@ from pathlib import Path
 from shutil import copyfile
 
 from reader_report import ROOT
-from audit import verify
-from council import HEARINGS, WITH_REPORT
-from inference import load_responder
-from petition import WINDOW
-from reenact import reenact
-from replay import read_events
+from bunker.tools.audit import verify
+from bunker.simulation.council import HEARINGS, WITH_REPORT
+from bunker.agents.inference import load_responder
+from bunker.simulation.petition import WINDOW
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import read_events
 
 
 def play_branch(model, source, dest, order):

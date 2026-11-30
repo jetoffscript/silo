@@ -5,12 +5,12 @@ from html import escape
 
 from night_reply_log import load_rows
 from reader_report import ROOT
-from audit import minute_of, verify
-from checkpoint import restore, snapshot
-from game import Game
-from night import roll_text
-from reenact import reenact
-from revision import AMEND, COPY, RETAIN
+from bunker.tools.audit import minute_of, verify
+from bunker.simulation.checkpoint import restore, snapshot
+from bunker.simulation.game import Game
+from bunker.simulation.night import roll_text
+from bunker.tools.reenact import reenact
+from bunker.simulation.revision import AMEND, COPY, RETAIN
 
 FOLDER = ROOT / "examples/正式改签"
 ARCHIVE = FOLDER / "收到改签询问.save.json"

@@ -5,13 +5,13 @@ from collections import defaultdict
 from html import escape
 
 from reader_report import ROOT
-from audit import minute_of, verify
-from checkpoint import restore, snapshot
-from game import Game
-from reenact import reenact
-from replay import read_events
-from term import THREE
-from world import WORKER
+from bunker.tools.audit import minute_of, verify
+from bunker.simulation.checkpoint import restore, snapshot
+from bunker.simulation.game import Game
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import read_events
+from bunker.simulation.term import THREE
+from bunker.simulation.world import WORKER
 
 FOLDER = ROOT / "examples/市长夜班答复"
 ARCHIVE = FOLDER / "农场首封核实信.save.json"

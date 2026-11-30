@@ -13,7 +13,7 @@ import time
 from urllib.request import Request, urlopen
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from inference import load_responder, MODEL_ID, MODEL_REVISION
+from bunker.agents.inference import load_responder, MODEL_ID, MODEL_REVISION
 
 CHAIRS = (
     '你重视身边人的生活，愿意先听居民的请求。',

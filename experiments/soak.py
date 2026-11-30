@@ -8,7 +8,7 @@ import resource
 import time
 
 from episodes import POLICIES, ROOT, episode
-from silo import load_responder
+from bunker.cli import load_responder
 
 
 def main():
@@ -22,7 +22,7 @@ def main():
         parser.error("结束时间须在未来且带时区，间隔须为正数")
     out = args.log_dir / ("夜间耐久-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     out.mkdir(parents=True)
-    files = sorted(ROOT.glob("*.py")) + sorted((ROOT / "experiments").glob("*.py"))
+    files = sorted((ROOT / "bunker").rglob("*.py")) + sorted((ROOT / "experiments").glob("*.py"))
     manifest = {str(f.relative_to(ROOT)): sha256(f.read_bytes()).hexdigest() for f in files}
     settings = dict(
         until=args.until.isoformat(), interval=args.interval, first_seed=args.first_seed, sources=manifest

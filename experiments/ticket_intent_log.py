@@ -3,11 +3,11 @@ from collections import defaultdict
 import io
 
 from ticket_watch_log import BRANCHES, OLD, OPEN, ROOT, column, load_rows, table
-from checkpoint import restore, snapshot
-from game import Game
-from inference import action_text
-from revision import AMEND, RETAIN
-from ticket_watch import CLOSE, WAIT, ticket_action
+from bunker.simulation.checkpoint import restore, snapshot
+from bunker.simulation.game import Game
+from bunker.agents.inference import action_text
+from bunker.simulation.revision import AMEND, RETAIN
+from bunker.simulation.ticket_watch import CLOSE, WAIT, ticket_action
 
 PREVIOUS = ROOT / "examples/交接单跟进"
 FOLDER = ROOT / "examples/交接动作识别"

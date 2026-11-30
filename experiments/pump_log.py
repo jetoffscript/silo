@@ -4,12 +4,12 @@ from collections import defaultdict
 import io
 
 from desk_shift_log import ROOT, load_rows, table
-from audit import minute_of, verify
-from checkpoint import restore, snapshot
-from game import Game
-from pump_round import PUMP
-from reenact import outcomes, reenact
-from term import ONE, THREE
+from bunker.tools.audit import minute_of, verify
+from bunker.simulation.checkpoint import restore, snapshot
+from bunker.simulation.game import Game
+from bunker.simulation.pump_round import PUMP
+from bunker.tools.reenact import outcomes, reenact
+from bunker.simulation.term import ONE, THREE
 
 FOLDER = ROOT / "examples/机械部限时巡检"
 PROGRESS = ROOT / "examples/巡检进度通报"

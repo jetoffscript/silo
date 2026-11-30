@@ -6,11 +6,11 @@ from pathlib import Path
 import time
 
 from reader_report import ROOT
-from checkpoint import save
-from dispatch import END
-from handover import CLOSE_MINUTE, OPEN_MINUTE, WITH_COPY, WITHOUT_COPY
-from silo import Game, MODEL_ID, MODEL_REVISION, RESIDENTS, load_responder
-from world import ARCHIVIST, SHIRLEY, WORKER
+from bunker.simulation.checkpoint import save
+from bunker.simulation.dispatch import END
+from bunker.simulation.handover import CLOSE_MINUTE, OPEN_MINUTE, WITH_COPY, WITHOUT_COPY
+from bunker.cli import Game, MODEL_ID, MODEL_REVISION, RESIDENTS, load_responder
+from bunker.simulation.world import ARCHIVIST, SHIRLEY, WORKER
 
 POLICIES = {
     "附原文-两处": (WITH_COPY, "派工：机械部、IT部"),

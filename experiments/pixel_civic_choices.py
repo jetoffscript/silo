@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from pixel_campaign import Campaign
-from pixel_server import Residents
+from bunker.pixel.campaign import Campaign
+from bunker.pixel.server import Residents
 
 
 def before_vote(seed):

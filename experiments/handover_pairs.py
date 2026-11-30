@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 
 from reader_report import ROOT
-from handover import CLOSE_MINUTE, OPEN_MINUTE, WITH_COPY, WITHOUT_COPY
-from silo import Game, MODEL_ID, MODEL_REVISION, RESIDENTS, load_responder
+from bunker.simulation.handover import CLOSE_MINUTE, OPEN_MINUTE, WITH_COPY, WITHOUT_COPY
+from bunker.cli import Game, MODEL_ID, MODEL_REVISION, RESIDENTS, load_responder
 
 
 def main():

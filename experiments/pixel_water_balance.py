@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pixel_campaign import Campaign
+from bunker.pixel.campaign import Campaign
 
 
 CREW = ('苏牧', '许澄')
@@ -126,7 +126,7 @@ def main():
     args = parser.parse_args()
     if args.version == 'baseline' and args.cost is not None:
         parser.error('旧规则没有清渠体力成本。')
-    import pixel_waterwork
+    from bunker.pixel import waterwork as pixel_waterwork
 
     worker = original_shift if args.version == 'baseline' else pixel_waterwork.work
     label = (lambda g: '派支援班清理水渠') if args.version == 'baseline' else pixel_waterwork.order_label

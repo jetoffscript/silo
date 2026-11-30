@@ -5,10 +5,10 @@ from pathlib import Path
 import sys
 import time
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from inference import load_responder
-from pixel_choice import distribution, model_logits, options_in
-from world import ROSTER
-from pixel_campaign import Campaign
+from bunker.agents.inference import load_responder
+from bunker.pixel.choice import distribution, model_logits, options_in
+from bunker.simulation.world import ROSTER
+from bunker.pixel.campaign import Campaign
 
 PROBES = (
     ('托寄','送这封信的可用时间', ('我现在有空，路过收件人的门口。','我在值班，交钥匙以后才有空。'),

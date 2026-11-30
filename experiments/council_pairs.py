@@ -6,13 +6,13 @@ from pathlib import Path
 from shutil import copyfile
 
 from episodes import POLICIES, ROOT, episode
-from audit import verify
-from checkpoint import restore
-from council import INVITE_ONLY, WITH_REPORT
-from game import Game
-from inference import load_responder
-from reenact import reenact
-from replay import read_events
+from bunker.tools.audit import verify
+from bunker.simulation.checkpoint import restore
+from bunker.simulation.council import INVITE_ONLY, WITH_REPORT
+from bunker.simulation.game import Game
+from bunker.agents.inference import load_responder
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import read_events
 
 
 def branch(model, base, order, path):

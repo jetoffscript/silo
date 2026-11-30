@@ -6,12 +6,12 @@ import json
 
 from after_account_log import status
 from desk_shift_log import ROOT, load_rows, table
-from audit import minute_of, verify
-from checkpoint import restore, snapshot
-from game import Game
-from inference import MODEL_ID, MODEL_REVISION, load_responder
-from reenact import deliver_trial_letter, reenact
-from ticket_watch import CONSIDERED, RETURN
+from bunker.tools.audit import minute_of, verify
+from bunker.simulation.checkpoint import restore, snapshot
+from bunker.simulation.game import Game
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, load_responder
+from bunker.tools.reenact import deliver_trial_letter, reenact
+from bunker.simulation.ticket_watch import CONSIDERED, RETURN
 
 FOLDER = ROOT / "examples/林禾核实私信"
 SAVE = FOLDER / "水渠已开工.save.json"

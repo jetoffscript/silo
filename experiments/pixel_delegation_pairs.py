@@ -11,9 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from choice_scores import scores
-from inference import MODEL_ID, MODEL_REVISION, action_text, load_responder, split_priority
-from pixel_campaign import Campaign
-from pixel_delegation import DECLINE, EARLY, LATER
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, action_text, load_responder, split_priority
+from bunker.pixel.campaign import Campaign
+from bunker.pixel.delegation import DECLINE, EARLY, LATER
 
 
 REQUEST = '请在午间前替我转告孟兰：把蓝布包放到资料室第二层架上'

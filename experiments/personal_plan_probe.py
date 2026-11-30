@@ -4,8 +4,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from game import Game
-from inference import load_responder, MODEL_ID, MODEL_REVISION
+from bunker.simulation.game import Game
+from bunker.agents.inference import load_responder, MODEL_ID, MODEL_REVISION
 
 
 def run():

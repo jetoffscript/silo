@@ -6,12 +6,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from audit import verify
-from checkpoint import restore, snapshot, restore_data
-from game import Game
-from inference import load_responder, MODEL_ID, MODEL_REVISION
-from reenact import reenact
-from replay import read_events
+from bunker.tools.audit import verify
+from bunker.simulation.checkpoint import restore, snapshot, restore_data
+from bunker.simulation.game import Game
+from bunker.agents.inference import load_responder, MODEL_ID, MODEL_REVISION
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import read_events
 from io import StringIO
 
 OUT = ROOT / "examples/缺签回执"

@@ -5,8 +5,8 @@ from datetime import datetime
 import json
 from pathlib import Path
 from reader_report import ROOT, run_case
-from silo import load_responder
-from world import DEFAULT_PROFILES, READER, SHIRLEY
+from bunker.cli import load_responder
+from bunker.simulation.world import DEFAULT_PROFILES, READER, SHIRLEY
 
 
 def main():

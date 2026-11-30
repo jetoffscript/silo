@@ -9,13 +9,13 @@ from pathlib import Path
 import random
 
 from reader_report import ROOT
-from audit import verify
-from checkpoint import restore_data, snapshot
-from dispatch import END, MORNING
-from game import Game
-from handover import CLOSE_MINUTE
-from reenact import outcomes
-from replay import read_events
+from bunker.tools.audit import verify
+from bunker.simulation.checkpoint import restore_data, snapshot
+from bunker.simulation.dispatch import END, MORNING
+from bunker.simulation.game import Game
+from bunker.simulation.handover import CLOSE_MINUTE
+from bunker.tools.reenact import outcomes
+from bunker.tools.replay import read_events
 
 
 class RuleProbe:

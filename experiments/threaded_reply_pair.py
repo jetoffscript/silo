@@ -5,7 +5,7 @@ from pathlib import Path
 
 from decision_priority_pair import CASES, FOLDER as PREVIOUS, run_case
 from desk_request_pair import ROOT, FOLDER as SOURCE, CHECKPOINT, SENDER, RECIPIENT, TEXT, records, reenact, verify, outcomes
-from inference import load_responder
+from bunker.agents.inference import load_responder
 
 FOLDER = ROOT / "examples/回给发件人"
 

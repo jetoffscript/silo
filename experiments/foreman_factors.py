@@ -6,13 +6,13 @@ import json
 from pathlib import Path
 
 from reader_report import ROOT
-from audit import verify
-from checkpoint import restore_data, snapshot
-from game import Game
-from inference import MODEL_ID, MODEL_REVISION, load_responder
-from reenact import reenact
-from replay import read_events
-from world import READER, SHIRLEY
+from bunker.tools.audit import verify
+from bunker.simulation.checkpoint import restore_data, snapshot
+from bunker.simulation.game import Game
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, load_responder
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import read_events
+from bunker.simulation.world import READER, SHIRLEY
 
 
 def main():

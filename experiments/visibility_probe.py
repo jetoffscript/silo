@@ -5,15 +5,15 @@ import json
 from pathlib import Path
 
 from reader_report import ROOT
-from checkpoint import restore, save
-from council import WITH_REPORT, INVITE_ONLY
-from dispatch import END
+from bunker.simulation.checkpoint import restore, save
+from bunker.simulation.council import WITH_REPORT, INVITE_ONLY
+from bunker.simulation.dispatch import END
 from episodes import advance
-from handover import CLOSE_MINUTE, OPEN_MINUTE, WITH_COPY
-from petition import WINDOW
-from replay import timeline
-from silo import Game, MODEL_ID, MODEL_REVISION, load_responder
-from world import ARCHIVIST, READER, SHIRLEY, WORKER
+from bunker.simulation.handover import CLOSE_MINUTE, OPEN_MINUTE, WITH_COPY
+from bunker.simulation.petition import WINDOW
+from bunker.tools.replay import timeline
+from bunker.cli import Game, MODEL_ID, MODEL_REVISION, load_responder
+from bunker.simulation.world import ARCHIVIST, READER, SHIRLEY, WORKER
 
 
 def check_visibility(events, tags):

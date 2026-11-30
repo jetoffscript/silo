@@ -5,9 +5,9 @@ import math
 from pathlib import Path
 
 from reader_report import ROOT
-from inference import MODEL_ID, MODEL_REVISION, load_responder
-from replay import read_events
-from world import READER
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, load_responder
+from bunker.tools.replay import read_events
+from bunker.simulation.world import READER
 
 
 def recorded_decision(path, number):

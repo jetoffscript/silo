@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pixel_campaign import Campaign
-from pixel_perspective import mayor_view
+from bunker.pixel.campaign import Campaign
+from bunker.pixel.perspective import mayor_view
 
 
 def compare(seed):

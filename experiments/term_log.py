@@ -5,12 +5,12 @@ import json
 from pathlib import Path
 
 from reader_report import ROOT
-from audit import verify
-from checkpoint import restore, restore_data, snapshot
-from game import Game
-from reenact import reenact
-from replay import read_events
-from term import ONE, THREE
+from bunker.tools.audit import verify
+from bunker.simulation.checkpoint import restore, restore_data, snapshot
+from bunker.simulation.game import Game
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import read_events
+from bunker.simulation.term import ONE, THREE
 
 
 def comparison(archive, paths):

@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 
 from reader_report import ROOT
-from inference import action_text, load_responder
-from replay import read_events
-from world import READER
+from bunker.agents.inference import action_text, load_responder
+from bunker.tools.replay import read_events
+from bunker.simulation.world import READER
 
 
 def main():

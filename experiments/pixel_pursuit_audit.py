@@ -7,8 +7,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pixel_campaign import Campaign
-from pixel_notebook import resident_notebook
+from bunker.pixel.campaign import Campaign
+from bunker.pixel.notebook import resident_notebook
 
 
 def follow(g, day, hour):

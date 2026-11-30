@@ -5,7 +5,7 @@ from pathlib import Path
 
 from desk_request_pair import (ROOT, FOLDER as SOURCE, CHECKPOINT, SENDER, RECIPIENT, POINT, TEXT,
                               Game, records, restore, reenact, outcomes, verify, wait_with_desk_request)
-from inference import MODEL_ID, MODEL_REVISION, load_responder
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, load_responder
 
 FOLDER = ROOT / "examples/行动取舍"
 BASELINE = ROOT / "examples/出发前工时/改后.jsonl"

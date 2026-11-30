@@ -6,8 +6,8 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from inference import MODEL_ID, MODEL_REVISION, action_text, load_responder, split_priority
-from world import ROSTER
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, action_text, load_responder, split_priority
+from bunker.simulation.world import ROSTER
 
 
 def main():

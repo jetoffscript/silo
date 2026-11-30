@@ -11,10 +11,10 @@ from datetime import datetime
 from urllib.request import urlopen
 
 from reader_report import FIRST, SECOND, ROOT
-from audit import verify
-from world import READER, SHIRLEY
-from reenact import reenact
-from replay import compare_reader, read_events
+from bunker.tools.audit import verify
+from bunker.simulation.world import READER, SHIRLEY
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import compare_reader, read_events
 
 
 def foreman_pair(common, env, folder):
@@ -22,7 +22,7 @@ def foreman_pair(common, env, folder):
     for trust in (85, 15):
         branch = folder / f"信任{trust}"
         branch.mkdir()
-        profile = json.loads((ROOT / "residents.json").read_text())
+        profile = json.loads((ROOT / "data" / "residents.json").read_text())
         profile[READER]["信任"][SHIRLEY] = trust
         path = branch / "residents.json"
         path.write_text(json.dumps(profile, ensure_ascii=False, indent=2))

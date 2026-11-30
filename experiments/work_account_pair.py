@@ -6,9 +6,9 @@ from pathlib import Path
 
 from desk_request_pair import (ROOT, FOLDER as PREVIOUS, CHECKPOINT, SENDER, RECIPIENT, POINT, TEXT,
                               Game, records, restore, reenact, outcomes, verify, wait_with_desk_request)
-from checkpoint import snapshot
-from work_account import work_account
-from inference import MODEL_ID, MODEL_REVISION, load_responder
+from bunker.simulation.checkpoint import snapshot
+from bunker.simulation.work_account import work_account
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, load_responder
 
 FOLDER = ROOT / "examples/个人分工记录"
 LABELS = ("改前", "改后")

@@ -3,9 +3,9 @@ import json
 
 from after_account_log import FOLDER as OLD, status, trial
 from desk_shift_log import BRANCHES, ROOT, load_rows, table
-from night_reply import local_answer
-from night import DESK
-from ticket_watch import CLOSE, LEAVE, RETURN
+from bunker.simulation.night_reply import local_answer
+from bunker.simulation.night import DESK
+from bunker.simulation.ticket_watch import CLOSE, LEAVE, RETURN
 
 FOLDER = ROOT / "examples/空台记忆"
 NAME = "林禾"

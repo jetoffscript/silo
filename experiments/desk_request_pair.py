@@ -7,13 +7,13 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from audit import verify
-from checkpoint import restore, save, snapshot
-from game import Game
-from inference import MODEL_ID, MODEL_REVISION, load_responder
-from reenact import reenact, outcomes
-from replay import open_log, read_events
-from trial_mail import wait_with_desk_request
+from bunker.tools.audit import verify
+from bunker.simulation.checkpoint import restore, save, snapshot
+from bunker.simulation.game import Game
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, load_responder
+from bunker.tools.reenact import reenact, outcomes
+from bunker.tools.replay import open_log, read_events
+from bunker.simulation.trial_mail import wait_with_desk_request
 
 SOURCE = ROOT / "examples/自主通信/2010-机械部-开.jsonl.gz"
 FOLDER = ROOT / "examples/明确分工请求"

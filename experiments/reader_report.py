@@ -8,9 +8,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from silo import Game, MODEL_ID, MODEL_REVISION, RESIDENTS, load_responder
-from checkpoint import save
-from world import DEFAULT_PROFILES, READER, SHIRLEY
+from bunker.cli import Game, MODEL_ID, MODEL_REVISION, RESIDENTS, load_responder
+from bunker.simulation.checkpoint import save
+from bunker.simulation.world import DEFAULT_PROFILES, READER, SHIRLEY
 
 # (trust in Shirley, initial concern, initial energy, optional trust in mayor)
 CASES = [

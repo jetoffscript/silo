@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 
 from free_contact_pairs import DIR, SEEDS, SITES
-from inference import action_text, load_responder
-from replay import open_log, read_events
+from bunker.agents.inference import action_text, load_responder
+from bunker.tools.replay import open_log, read_events
 
 
 def probes(rows, spec):

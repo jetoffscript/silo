@@ -7,9 +7,9 @@ import random
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pixel_campaign import Campaign
+from bunker.pixel.campaign import Campaign
 from pixel_life_audit import check_routes
-from pixel_space import CONTROL_MAP_VERSION
+from bunker.pixel.space import CONTROL_MAP_VERSION
 
 
 def check_evidence(state, previous_ids):

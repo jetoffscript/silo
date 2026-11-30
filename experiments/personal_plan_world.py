@@ -6,12 +6,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from audit import verify
-from checkpoint import snapshot
-from game import Game
-from inference import MODEL_ID, MODEL_REVISION, load_responder
-from reenact import reenact
-from replay import read_events
+from bunker.tools.audit import verify
+from bunker.simulation.checkpoint import snapshot
+from bunker.simulation.game import Game
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, load_responder
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import read_events
 
 
 def main():

@@ -10,4 +10,4 @@
 
 物件也能留下旁人可见的事件。例如店员做浓缩咖啡，模型生成咖啡机的状态描述。服务器在行走路径清空时把物件事件写到格子上，下一轮先清理旧事件。至于社会习惯，论文记录过居民在打烊后进店，也有人走进已被占用的单人浴室。地图规定走得进去，居民对营业时间和场所用途的理解仍可能出错。[物件状态的生成](https://github.com/joonspk-research/generative_agents/blob/fe05a71d3e4ed7d10bf68aa4eda6dd995ec070f4/reverie/backend_server/persona/cognitive_modules/plan.py#L629-L652) · [物件事件的更新](https://github.com/joonspk-research/generative_agents/blob/fe05a71d3e4ed7d10bf68aa4eda6dd995ec070f4/reverie/backend_server/reverie.py#L328-L365) · [咖啡机示例](https://arxiv.org/html/2304.03442v2#S5) · [论文第 7.2 节](https://arxiv.org/html/2304.03442v2#S7.SS2)
 
-地堡的泵房巡检已经用分钟表达类似的因果关系。居民从交接台出发要走三分钟，到时才抵达。开始核对后，留在现场满两分钟才签入巡检表，中途离场会中断。若要研究途中相遇，才需要把两端之间的走廊也表示出来。[路程](../../pump_round.py#L25) · [出发](../../pump_round.py#L265) · [抵达与签入](../../pump_round.py#L105)
+地堡的泵房巡检已经用分钟表达类似的因果关系。居民从交接台出发要走三分钟，到时才抵达。开始核对后，留在现场满两分钟才签入巡检表，中途离场会中断。若要研究途中相遇，才需要把两端之间的走廊也表示出来。[路程](../../bunker/simulation/pump_round.py#L25) · [出发](../../bunker/simulation/pump_round.py#L265) · [抵达与签入](../../bunker/simulation/pump_round.py#L105)

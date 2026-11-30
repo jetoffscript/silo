@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pixel_server import Session
+from bunker.pixel.server import Session
 
 
 def compare(folder, seed):

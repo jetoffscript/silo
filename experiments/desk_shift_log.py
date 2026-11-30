@@ -5,15 +5,15 @@ import io
 
 from night_reply_log import load_rows
 from reader_report import ROOT
-from audit import verify
-from checkpoint import restore, snapshot
-from desk_shift import HOME
-from game import Game
-from night import DESK
-from night_reply import local_answer
-from reenact import outcomes, reenact
-from revision import AMEND, RETAIN
-from world import ROSTER
+from bunker.tools.audit import verify
+from bunker.simulation.checkpoint import restore, snapshot
+from bunker.simulation.desk_shift import HOME
+from bunker.simulation.game import Game
+from bunker.simulation.night import DESK
+from bunker.simulation.night_reply import local_answer
+from bunker.tools.reenact import outcomes, reenact
+from bunker.simulation.revision import AMEND, RETAIN
+from bunker.simulation.world import ROSTER
 
 OLD = ROOT / "examples/正式改签"
 FOLDER = ROOT / "examples/交接开工"

@@ -9,10 +9,10 @@ import sys
 import time
 
 from reader_report import ROOT
-from petition import WINDOW
-from audit import verify
-from reenact import reenact
-from replay import read_events
+from bunker.simulation.petition import WINDOW
+from bunker.tools.audit import verify
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import read_events
 
 
 def terminal(folder, options, commands):

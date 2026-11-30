@@ -8,10 +8,10 @@ from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pixel_campaign import Campaign
-from pixel_gathering import evidence
-from pixel_pursuits import PROFILES
-from world import ROSTER
+from bunker.pixel.campaign import Campaign
+from bunker.pixel.gathering import evidence
+from bunker.pixel.pursuits import PROFILES
+from bunker.simulation.world import ROSTER
 
 
 def audit(seed, policy, enabled, map_version):

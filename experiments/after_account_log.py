@@ -4,13 +4,13 @@ import io
 import json
 
 from desk_shift_log import ROOT, BRANCHES, table, load_rows
-from audit import minute_of, verify
-from checkpoint import snapshot, restore_data
-from game import Game
-from night import DESK
-from reenact import reenact
-from ticket_watch import CLOSE, HOME_START, LEAVE, RETURN
-from world import ROSTER
+from bunker.tools.audit import minute_of, verify
+from bunker.simulation.checkpoint import snapshot, restore_data
+from bunker.simulation.game import Game
+from bunker.simulation.night import DESK
+from bunker.tools.reenact import reenact
+from bunker.simulation.ticket_watch import CLOSE, HOME_START, LEAVE, RETURN
+from bunker.simulation.world import ROSTER
 
 START = ROOT / "examples/交接动作识别"
 FOLDER = ROOT / "examples/对账后续班"

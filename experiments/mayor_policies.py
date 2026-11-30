@@ -6,12 +6,12 @@ import json
 from pathlib import Path
 
 from episodes import ROOT, advance
-from audit import verify
-from game import Game
-from inference import MODEL_ID, MODEL_REVISION, load_responder
-from reenact import reenact
-from replay import read_events
-from world import READER, SHIRLEY
+from bunker.tools.audit import verify
+from bunker.simulation.game import Game
+from bunker.agents.inference import MODEL_ID, MODEL_REVISION, load_responder
+from bunker.tools.reenact import reenact
+from bunker.tools.replay import read_events
+from bunker.simulation.world import READER, SHIRLEY
 
 
 def run(model, profile, seed, post, answer, path):
