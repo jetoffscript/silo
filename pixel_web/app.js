@@ -141,12 +141,13 @@ function offerEntry(){
   $("workspace").classList.add("choosing-entry");
 }
 $("entry-skip").onclick=dismissEntry;
+$("entry-photo").onclick=()=>act({type:"new",mode:"campaign",opening:"photo",seed:2});
 $("entry-shift").onclick=()=>state.mode==="shift" ? dismissEntry() : act({type:"new",mode:"shift",seed:2010});
 $("entry-campaign").onclick=()=>state.mode==="campaign" ? dismissEntry() : act({type:"new",mode:"campaign",opening:"routine"});
 $("entry-load").onclick=()=>act({type:"load"},{message:"已恢复上次存档。"});
 $("first-rollcall").onclick=()=>act({type:"advance",target:"step"});
 function showFirstMorning(){
-  const dawn=state.mode==="campaign"&&state.day===1&&state.minute===480&&!ended();
+  const dawn=state.opening!=="photo"&&state.mode==="campaign"&&state.day===1&&state.minute===480&&!ended();
   const note=dawn&&state.inbox.find(e=>e.kind==="letter"&&e.from==="林禾"&&e.to==="市长");
   const quote=$("first-letter");quote.hidden=!note;
   if(note){quote.replaceChildren(el("p","",note.text),el("footer","",note.from+"　"+note.time))}
@@ -261,7 +262,7 @@ function apply(data, reset) {
   if (reset) {
     stop();
     selected = "";
-    tab = "live";
+    tab = data.opening === "photo" ? "inbox" : "live";
     recordDay = 0;
     limit = 5;
     scene.select("");
@@ -270,7 +271,7 @@ function apply(data, reset) {
     $("mail-search").open = false;
   }
   $("people-count").textContent = `${state.people.length} 位居民`;
-  const modeTitle = state.mode === "shift" ? "接手排班" : "市长的十天";
+  const modeTitle = state.opening === "photo" ? "旧照片" : state.mode === "shift" ? "接手排班" : "市长的十天";
   $("mode-title").textContent = modeTitle;
   document.title = "18 号地堡 · " + modeTitle;
   $("day").textContent = `第 ${state.day} 天`;
@@ -281,6 +282,12 @@ function apply(data, reset) {
   const original = lead && state.events.find(e => e.id === lead.source);
   morning.hidden = !original;
   morning.replaceChildren();
+  if (state.opening === "photo" && state.day === 1 && state.minute === 480) {
+    morning.hidden = false;
+    for (const paper of state.inbox.filter(e => e.photo === "request")) {
+      morning.append(objectRecord(paper), button("问" + paper.from, "small-quiet", () => compose("letter", paper.from, paper)));
+    }
+  }
   if (original) {
     morning.append(el("p", "", lead.text), button(lead.label, "small-quiet", () => {
       if (lead.object) {
@@ -430,13 +437,16 @@ function finishStrip() {
   monitor.append(strip);
 }
 function showOutcome() {
-  showDialog("任期结算");
+  showDialog(state.opening === "photo" ? "旧照片结案" : "任期结算");
   const out = state.outcome;
   if (!out) return;
   const title = el("h3", "outcome-title");
   title.append(glyph("flag"), document.createTextNode(out.title));
   body.append(title, el("p", "outcome-copy", out.text));
-  const [latest, ...related] = termDocuments(state);
+  const documents = state.opening === "photo"
+    ? state.inbox.filter(e => e.photo === "enquiry" || e.photo === "receipt").reverse()
+    : termDocuments(state);
+  const [latest, ...related] = documents;
   if (latest) body.append(objectRecord(latest));
   for (const account of closingAccounts(state)) {
     const item = el("details","closing-documents account-slip");
@@ -504,13 +514,13 @@ function controls() {
   for (const id of ["notice", "letter"])
     $(id).disabled = over || (pending && !run);
   for (const id of ["step", "fast", "fast-day"])
-    $(id).disabled = pending || over;
+    $(id).disabled = pending || over || state.awaitingPhotoChoice;
   for (const b of document.querySelectorAll(
     "#orders button,button[data-busy],#dialog-body button[type=submit]",
   ))
     b.disabled = pending || (b.hasAttribute("data-world") && over);
-  $("fast-day").hidden = state.mode === "shift";
-  $("play").disabled = over || (!run && pending);
+  $("fast-day").hidden = state.mode === "shift" || state.opening === "photo";
+  $("play").disabled = over || (!run && $("step").disabled);
   $("play").setAttribute("aria-label", run ? "暂停" : "运行");
   $("play").title = run ? "暂停（空格）" : "运行（空格）";
   $("play").replaceChildren(glyph(run ? "pause" : "play"));
@@ -540,7 +550,7 @@ function start(mode) {
     stop();
     if (mode === "play") return;
   }
-  if (ended() || pending) return;
+  if (ended() || pending || (state.opening === "photo" && $("step").disabled)) return;
   if (state.mode === "shift" && mode === "shift" && !state.nextShift) {
     toast("班表仍待签发。请签发正式排班，或点“一步”继续观察。");
     return;
@@ -609,7 +619,7 @@ function start(mode) {
       return;
     }
     if (
-      ended() ||
+      ended() || state.awaitingPhotoChoice ||
       t <= prev ||
       (mode === "day" && state.day > token.day) ||
       (mode === "shift" &&
@@ -1061,7 +1071,7 @@ function compose(kind, recipient = "", original = null) {
       boardSite.add(new Option(place, place));
     }
     f.append(label("张贴地点", boardSite));
-    if (state.day < 9 || (state.day === 9 && state.minute < 19 * 60)) {
+    if (state.opening !== "photo" && (state.day < 9 || (state.day === 9 && state.minute < 19 * 60))) {
       tableFold = el("details", "mail-forward");
       tableFold.append(el("summary", "", "约居民下班碰头"));
       tablePlace = el("select");
@@ -1078,7 +1088,7 @@ function compose(kind, recipient = "", original = null) {
   text.maxLength = 2000;
   text.rows = 4;
   let routeMail, requestedDeadline;
-  if (isMail && state.mode === "campaign") {
+  if (isMail && state.mode === "campaign" && state.opening !== "photo") {
     const fold = el("details", "mail-forward");
     fold.append(el("summary", "", "托收件人转达"));
     const destination = el("select");
@@ -1474,6 +1484,7 @@ function newGame(initial = state?.mode || "campaign") {
   ];
   const opening = el("select");
   opening.add(new Option("随世界种子", "seed"));
+  opening.add(new Option("旧照片 · 十分钟试玩", "photo"));
   opening.add(new Option("常规交班 · 蓄水四格", "routine"));
   opening.add(new Option("旧机房交班 · 两张待修工签", "oldworks"));
   opening.add(new Option("爆管次日 · 蓄水一格，三人欠休", "rupture"));

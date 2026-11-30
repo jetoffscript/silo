@@ -48,6 +48,8 @@ class DeskShift:
             place = game.revision.attendance[name]
             if place == ORIGINAL:
                 self.routes[name] = HOME
+            if game.receipt_followup and game.receipt.busy(name):
+                continue
             if place != ATTEND or game.world.people[name].location != DESK:
                 continue
             has_slip = game.night.attendance[name] == ATTEND
@@ -67,6 +69,8 @@ class DeskShift:
         decisions = []
         # 按点名顺序在同一本交接簿上签领，每一次签领立即占用该单。
         for name in game.term.crew:
+            if game.receipt_followup and game.receipt.busy(name):
+                continue
             if self.intents.get(name) not in (STAY, JOIN) or game.world.people[name].location != DESK:
                 continue
             available = {SELF if n == name else f"接{n}的班": n for n in posted if n not in self.claims}
@@ -91,6 +95,8 @@ class DeskShift:
     def record_work(self, game):
         decisions = []
         for name in game.term.crew:
+            if game.receipt_followup and game.receipt.busy(name):
+                continue
             if name not in self.routes:
                 continue
             owner = self.routes[name]

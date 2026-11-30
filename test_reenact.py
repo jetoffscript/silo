@@ -10,7 +10,7 @@ class ReenactTests(unittest.TestCase):
     def recorded(self):
         tape = io.StringIO()
         g = Game(lambda _: "追问市长", tape)
-        g.emit("start", decision_seed=None)
+        g.emit("start", decision_seed=None, decision_priorities=g.decision_priorities)
         g.emit(
             "world_start",
             residents={n: {"location": p.location, **p.attributes()} for n, p in g.world.people.items()},

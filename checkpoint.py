@@ -38,22 +38,38 @@ WORLD_FLAGS = (
 )
 
 
+from personal_plans import PersonalPlans
+from receipt_copy import ReceiptFollowup, TRANSIT as RECEIPT_TRANSIT
+from free_contact import FreeContact
+from duty_site import SITES
+
+
 def snapshot(game):
     world = game.world
     pump = asdict(game.pump)
     if pump["kit"] is None:
         del pump["kit"]
+    if pump["department"] == "机械部":
+        del pump["department"]
+    if "kit" in pump and not pump["kit"]["readers"]:
+        del pump["kit"]["readers"]
+    if pump.get("kit", {}).get("material") == "器材":
+        del pump["kit"]["material"]
     watch = asdict(game.ticket_watch)
     if not watch["clear_memory"]:
         del watch["clear_memory"]
     if not watch["home_work"]:
         del watch["home_work"]
     return {
+        **({"personal_plans": deepcopy(asdict(game.plans))} if game.personal_plans else {}),
+        **({"receipt_followup": asdict(game.receipt)} if game.receipt_followup else {}),
         "version": VERSION,
         "roster_size": len(world.people),
         "minutes": game.minutes,
         "turn": game.turn_number,
         "decision_seed": game.decision_seed,
+        "free_contact": asdict(game.contact),
+        "duty_site": game.pump.department,
         "world": {key: getattr(world, key) for key in WORLD_FLAGS},
         "people": {n: asdict(p) for n, p in world.people.items()},
         "seen": sorted(world.seen),
@@ -454,22 +470,49 @@ def restore_data(game, saved):
                         and f"{m['from']}给我的私信：{m['text']}" in people[m["to"]].observations
                         for m in watch.reminders))
         pump_data = dict(data.get("pump", {}))
+        department = data.get("duty_site", game.pump.department)
+        spec = SITES[department]
+        checked(pump_data, pump_data.get("department", department) == department)
+        pump_data["department"] = department
+        contact = FreeContact(**data["free_contact"]) if "free_contact" in data else FreeContact(enabled=game.contact.enabled)
+        contact.validate(people, data["minutes"])
+        plans = PersonalPlans(**data.get("personal_plans", {}))
+        checked(plans, set(plans.pending) <= names and set(plans.reviewed) <= names
+                and all(len(v) == 2 and all(type(i) is int and i >= 0 for i in v) for v in plans.reviewed.values())
+                and all(n["recipient"] in names-{owner} and bounded(n["created"],0,data["minutes"])
+                        and bounded(n["due"],n["created"]+1) and isinstance(n["text"],str)
+                        and 0 < len(n["text"]) <= 240 for owner,n in plans.pending.items()))
+        receipt = ReceiptFollowup(**data["receipt_followup"]) if "receipt_followup" in data else None
+        if receipt:
+            checked(receipt, type(receipt.copy) is bool and type(receipt.signed) is bool
+                    and set(receipt.readers) <= set(receipt.offered) <= names
+                    and len(set(receipt.readers)) == len(receipt.readers)
+                    and len(set(receipt.offered)) == len(receipt.offered)
+                    and (receipt.copy or not receipt.offered)
+                    and set(receipt.heard) | set(receipt.heard.values()) <= names
+                    and set(receipt.considered) <= names
+                    and all(isinstance(phases, list) and len(set(phases)) == len(phases)
+                            and set(phases) <= {"下班", "到台", "当班"} for phases in receipt.considered.values())
+                    and set(receipt.travel) <= names and all(people[n].location == RECEIPT_TRANSIT
+                            and bounded(t, data["minutes"]+1, data["minutes"]+3) for n,t in receipt.travel.items())
+                    and (receipt.worker in names or receipt.worker == "")
+                    and (not receipt.signed or receipt.worker))
         kit_data = pump_data.pop("kit", None)
         pump = PumpRound(**pump_data, kit=KitSlip(**kit_data) if kit_data is not None else None)
-        if pump != PumpRound():
+        if pump != PumpRound(department=department):
             now = data["minutes"]
-            crew = set(pump_crew(people))
+            crew = set(pump_crew(people, spec))
             checked(pump, night.attendance and pump.opened == night.milestones()[0]+1 <= now
                     and set(pump.ready) == crew and all(bounded(t,pump.opened,now+3) for t in pump.ready.values())
-                    and set(pump.travel) <= crew and all(people[n].location == TRANSIT and bounded(t,now+1,now+3)
+                    and set(pump.travel) <= crew and all(people[n].location == spec.transit and bounded(t,now+1,now+3)
                                                          for n,t in pump.travel.items())
-                    and set(pump.active).isdisjoint(pump.done) and set(pump.active) | set(pump.done) <= set(POINTS)
-                    and all(n in crew and n not in pump.travel and people[n].location == PUMP
+                    and set(pump.active).isdisjoint(pump.done) and set(pump.active) | set(pump.done) <= set(spec.points)
+                    and all(n in crew and n not in pump.travel and people[n].location == spec.site
                             and bounded(t,max(pump.opened,now-WORK+1),now)
                             for n,t in pump.active.values())
                     and len({n for n,_ in pump.active.values()}) == len(pump.active)
                     and all(n in crew and bounded(t,pump.opened+WORK,min(now,pump.deadline+GRACE))
-                            and signature(n, point, game.clock(t-game.minutes)) in people[n].observations
+                            and signature(n, point, game.clock(t-game.minutes), spec) in people[n].observations
                             for point,(n,t) in pump.done.items())
                     and all(abs(end-other_end) >= WORK for p,(n,end) in pump.done.items()
                             for q,(m,other_end) in pump.done.items() if n == m and p != q)
@@ -477,18 +520,19 @@ def restore_data(game, saved):
                     and all(n in crew and v["from"] in crew and n != v["from"] and set(v["done"]) <= set(pump.done)
                             and f"{v['from']}给我的私信：{v['text']}" in people[n].observations
                             for n,v in pump.notices.items())
-                    and all(a["point"] in POINTS and a["worker"] in crew and bounded(a["start"],pump.opened,now)
-                            and any(f"{a['worker']}已经接手{a['point']}，正在泵房核对" in obs
+                    and all(a["point"] in spec.points and a["worker"] in crew and bounded(a["start"],pump.opened,now)
+                            and any(f"{a['worker']}已经接手{a['point']}，正在{spec.short}核对" in obs
                                     and "给我的私信：" in obs for obs in people[n].observations)
                             for n,notice in pump.notices.items() if (a := notice.get("assignment")) is not None)
                     and all(n in crew and set(targets) <= crew-{n} for n,targets in pump.helped.items())
                     and set(pump.requests) <= set(pump.concerns) <= crew
                     and (pump.ruling == "" or (pump.ruling in PUMP_ORDERS and pump.requests))
-                    and type(pump.closed) is bool and pump.closed == (len(pump.done)==len(POINTS) or now>=pump.deadline+GRACE)
+                    and type(pump.closed) is bool and pump.closed == (len(pump.done)==len(spec.points) or now>=pump.deadline+GRACE)
                     and not (pump.closed and pump.active))
             kit = pump.kit
             if kit is not None:
-                checked(kit, kit.posted == pump.opened+2 <= now and type(kit.signed) is bool
+                checked(kit, isinstance(kit.readers, list) and set(kit.readers) <= set(people) and len(kit.readers) == len(set(kit.readers)))
+                checked(kit, kit.material == spec.material and kit.posted == pump.opened+2 <= now and type(kit.signed) is bool
                         and ((kit.worker == "" and kit.start == -1 and not kit.signed)
                              or (kit.worker in crew and bounded(kit.start,kit.posted,min(now,kit.due-KIT_MINUTES))
                                  and kit.start_record(game) in people[kit.worker].observations
@@ -497,13 +541,30 @@ def restore_data(game, saved):
                                       people[kit.worker].location == DESK and kit.worker not in pump.travel
                                       and all(n != kit.worker for n,_ in pump.active.values())))))
         kit_mail = [(m["time"], m["text"]) for m in mail if m["from"] == ARCHIVIST and m["to"] == "市长"
-                    and m["kind"] == "world_report" and m["text"].startswith(KIT_RECEIPT)]
+                    and m["kind"] == "world_report" and m["text"].startswith(f"第二班{spec.material}交接回执。")]
         expected_kit_mail = []
         if pump.kit and data["minutes"] >= pump.kit.due:
-            receipt = pump.kit.receipt(game)
-            checked(pump.kit, receipt in people[ARCHIVIST].observations)
-            expected_kit_mail.append((game.clock(pump.kit.due-game.minutes), receipt))
+            original_receipt = pump.kit.receipt(game)
+            checked(pump.kit, original_receipt in people[ARCHIVIST].observations)
+            expected_kit_mail.append((game.clock(pump.kit.due-game.minutes), original_receipt))
         checked(kit_mail, kit_mail == expected_kit_mail)
+        if receipt and (receipt.offered or receipt.heard or receipt.considered or receipt.worker):
+            checked(receipt, pump.kit and not pump.kit.signed and data["minutes"] > pump.kit.due)
+            original = pump.kit.receipt(game)
+            checked(receipt, all("我在交接台翻阅了副本："+original in people[n].observations for n in receipt.readers)
+                    and all(any(m["sender"] == sender and m["recipient"] == n and m["text"] == original
+                                for m in contact.letters) for n,sender in receipt.heard.items()))
+            if receipt.worker:
+                roll = night.milestones()[0] + 720
+                checked(receipt, bounded(receipt.start, roll, min(data["minutes"], roll+720-KIT_MINUTES))
+                        and receipt.signed == (data["minutes"] >= receipt.start+KIT_MINUTES)
+                        and (receipt.signed or people[receipt.worker].location == DESK))
+                if receipt.signed:
+                    stamp = game.clock(receipt.start+KIT_MINUTES-game.minutes)
+                    text = f"{stamp}，{receipt.worker}在{DESK}连续核对三分钟，补签第二班{pump.kit.material}交接单。"
+                    checked(receipt, text in people[receipt.worker].observations and
+                            any(m["time"] == stamp and m["text"] == text and m["from"] == ARCHIVIST
+                                and m["to"] == "市长" for m in mail))
         copies = [m for m in mail if m.get("kind") == "revision_copy"]
         checked(revision, [m["to"] for m in copies] == revision.delivered and
                 all(m["from"] == "市长" and m["text"] == COPY for m in copies))
@@ -526,6 +587,12 @@ def restore_data(game, saved):
     game.council = council
     game.term = term
     game.night = night
+    if receipt is not None:
+        game.receipt_followup = True
+        game.receipt = receipt
+    game.plans = plans
+    game.personal_plans = game.personal_plans or "personal_plans" in data
+    game.contact = contact
     game.pump = pump
     game.revision = revision
     game.desk_shift = desk

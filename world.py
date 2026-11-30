@@ -212,8 +212,9 @@ class FarmWorld:
         )
 
     def private_message(self, sender, recipient, text, source, **evidence):
-        self.people[sender].observations.append(f"我给{recipient}发出私信：{text}")
-        self.people[recipient].observations.append(f"{sender}给我的私信：{text}")
+        label = "自主私信" if "letter_id" in evidence else "私信"
+        self.people[sender].observations.append(f"我给{recipient}发出{label}：{text}")
+        self.people[recipient].observations.append(f"{sender}给我的{label}：{text}")
         self.emit(
             "resident_message", sender=sender, recipient=recipient, text=text, source=source, **evidence
         )

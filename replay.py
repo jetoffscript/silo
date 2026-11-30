@@ -1,12 +1,20 @@
 """Read the sequence of events visible to one character, without loading a model."""
 import argparse
 from copy import deepcopy
+import gzip
 import json
 from pathlib import Path
 
 from world import LOCATIONS, READER, SHIRLEY
 
 LETTERS = {"opening", "delivered", "reply", "resident_message", "world_report"}
+
+
+def open_log(path):
+    path = Path(path)
+    if path.suffix == ".gz":
+        return gzip.open(path, "rt", encoding="utf-8")
+    return path.open(encoding="utf-8")
 
 
 def read_events(stream):
@@ -33,10 +41,15 @@ def timeline(records, observer):
             detail = record["evidence"]
         elif kind in {"pump_arrival", "pump_entry", "pump_interrupted", "kit_start", "kit_signed", "kit_interrupted"} and observer == record["resident"]:
             detail = record["text"]
+        elif kind in {"receipt_read", "supplement_signed"} and observer == record["resident"]:
+            detail = ("亲眼翻阅副本　" if kind == "receipt_read" else "") + record["text"]
+        elif kind in {"supplement_depart", "supplement_arrival", "supplement_start", "supplement_interrupted"} and observer == record["resident"]:
+            detail = {"supplement_depart": "出发去交接台补办", "supplement_arrival": "抵达交接台",
+                      "supplement_start": "已开始在台核对补签", "supplement_interrupted": "离台，补办核对中断"}[kind]
         elif kind == "pump_depart" and observer == record["resident"]:
-            detail = f"从{record['origin']}出发去下层泵房。"
+            detail = f"从{record['origin']}出发去{record.get('site', '下层泵房')}。"
         elif kind == "pump_start" and observer == record["resident"]:
-            detail = f"我在泵房开始核对{record['point']}。"
+            detail = f"我在{record['location']}开始核对{record['point']}。"
         elif kind in {"desk_sighting", "ticket_action"} and observer == record.get("resident"):
             detail = record["text"]
         elif kind == "desk_claim" and observer == record.get("resident"):
@@ -52,6 +65,8 @@ def timeline(records, observer):
             detail = f"我在{record['location']}{verb}：{record['text']}"
         elif kind == "resident_decision" and observer == record.get("resident"):
             detail = f"我的决定　{record['action']}"
+            if record.get("priority"):
+                detail += f"　当时看重　{record['priority']}"
         elif kind == "handover_entry" and observer in record.get("recipients", ()):
             detail = f"交班单　{record['text']}"
         elif kind in {"registry_entry", "work_receipt_notice"} and observer == record.get("recipient"):
@@ -92,7 +107,20 @@ def attribute_trail(records, name):
 
 
 def decision_trace(records, number, *, full_input=False):
-    decision = next((r for r in records if r["seq"] == number and r["event"] == "resident_decision"), None)
+    decision = next((r for r in records if r["seq"] == number and r["event"] in {"resident_decision", "social_choice"}), None)
+    if decision and decision["event"] == "social_choice":
+        prompt = next((r for r in records if r["seq"] == decision["input_seq"] and r["event"] == "social_input"
+                       and r["resident"] == decision["resident"] and r["time"] == decision["time"]), None)
+        if prompt is None:
+            raise ValueError("自主通信缺少对应的个人输入。")
+        yield f"#{number} {decision['time']}　{decision['resident']}　{decision['status']}"
+        if full_input:
+            for m in prompt["messages"]:
+                yield f"{m['role']}　{m['content']}"
+        yield "模型原始输出　" + decision["raw"]
+        if "stance" in decision and decision["status"] == "送达":
+            yield "按本人可见记录寄出的正文　" + decision["text"]
+        return
     if decision is None:
         raise ValueError(f"#{number} 不是居民决策。")
     actor = decision["resident"]
@@ -154,9 +182,9 @@ def decision_trace(records, number, *, full_input=False):
         elif e["event"] == "kit_start":
             yield f"#{e['seq']} {e['text']}"
         elif e["event"] == "pump_start":
-            yield f"#{e['seq']} {actor}在泵房开始核对{e['point']}。"
+            yield f"#{e['seq']} {actor}在{e['location']}开始核对{e['point']}。"
         elif e["event"] == "pump_depart":
-            yield f"#{e['seq']} {actor}从{e['origin']}出发去泵房。"
+            yield f"#{e['seq']} {actor}从{e['origin']}出发去{e.get('site', '下层泵房')}。"
         elif e["event"] == "pump_concern":
             yield f"#{e['seq']} {actor}担心巡检误期。"
         elif e["event"] in {"arrived", "inspection"}:
@@ -253,10 +281,10 @@ def main():
     if args.full_input and args.decision is None:
         parser.error("--full-input 需要指定 --decision 序号。")
     try:
-        with args.file.open(encoding="utf-8") as source:
+        with open_log(args.file) as source:
             records = read_events(source)
             if args.compare is not None:
-                with args.compare.open(encoding="utf-8") as other:
+                with open_log(args.compare) as other:
                     for line in compare_reader(list(records), list(read_events(other))):
                         print(line)
                 return

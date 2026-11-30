@@ -223,6 +223,8 @@ class TicketWatch:
         return task, actions
 
     def act(self, game, name, messages):
+        if game.receipt_followup and game.receipt.busy(name):
+            return
         self.observe_desk(game, name)
         menu = self.menu(game, name)
         if menu is None:

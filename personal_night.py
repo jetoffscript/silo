@@ -3,7 +3,6 @@ from dataclasses import dataclass, field
 
 from night import ORIGINAL, REST, UNCONFIRMED, LATER, QUIET, REPORT, Night, next_preparation, order_text
 from night_reply import DIRECT, TERM_ANSWER, changes_term, contacts, learn, local_answer, process_relays
-from pump_round import PUMP
 from term import ATTEND, HOLD, ONE, REVIEW
 from world import ARCHIVIST, ROSTER
 
@@ -76,8 +75,8 @@ class PersonalNight(Night):
                 REST: ("本班正在休息", 0),
                 UNCONFIRMED: ("第二班尚未签到", 1),
             }[duty]
-            if game.pump.opened >= 0 and name in game.pump.ready and person.location == PUMP:
-                work, minutes = f"在{PUMP}值班", 1
+            if game.pump.opened >= 0 and name in game.pump.ready and person.location == game.pump.spec.site:
+                work, minutes = f"在{game.pump.spec.site}值班", 1
         if game.term.choices[name] == HOLD:
             work += "，自己的排班单尚未回签"
             minutes += 2

@@ -21,6 +21,7 @@ from pixel_mail import physical_request
 from pixel_equipment import inspect_with_lamp
 import pixel_waterwork
 import pixel_walk
+import pixel_photo
 import pixel_checkin
 import pixel_whereabouts
 import pixel_rest
@@ -108,7 +109,7 @@ class Campaign:
 
     def __init__(self, seed=18, responder=None, *, opening='seed', decider=None, map_version=CONTROL_MAP_VERSION,
                  resident_tables=True, negotiated_relief=True, everyday_walks=None):
-        if opening not in ('seed', 'routine', 'rupture', 'oldworks') or (opening == 'oldworks' and map_version < 3):
+        if opening not in ('seed', 'routine', 'rupture', 'oldworks', 'photo') or (opening == 'oldworks' and map_version < 3):
             raise ValueError('请选择上任时的地堡状况。')
         profiles = load_people(DEFAULT_PROFILES)
         self.responder = responder
@@ -175,7 +176,10 @@ class Campaign:
         pixel_jobs.initialize(self.data)
         if opening == 'oldworks':
             pixel_oldworks.inherit(self)
-        self._morning()
+        if opening == "photo":
+            pixel_photo.open_case(self)
+        else:
+            self._morning()
         pixel_whereabouts.stamp(self)
 
     @property
@@ -319,7 +323,10 @@ class Campaign:
                 p['observed_loan'] = {'mode': e['loanMode'], 'end': e['loanEnd']}
             self._remember(name, e['tag'], f"在{p['place']}读到{e['from']}的原文：{e['text']}", key,
                            observed_at=(self.day, clock(self.hour)))
-            if e['tag'] in ('notice','table_poster'):
+            if e.get('photo') == 'published':
+                read = self._action(name,'在'+p['place']+'读到回执：'+e['text'], 'receipt_read')
+                read.update(photo='receipt_read', because=key, account=e['text'], signers=e.get('signers', []))
+            elif e['tag'] in ('notice','table_poster'):
                 self._action(name, f"读到{e['from']}署名的通告：“{shorten(e['text'], 80)}”")
                 pixel_gathering.read_and_relay(self, name, e)
 
@@ -375,6 +382,8 @@ class Campaign:
             self._letter('市政排班室', n, text, 'order')
 
     def _orders(self):
+        if "photo" in self.data:
+            return pixel_photo.orders(self)
         if self.data['outcome'] or self.hour >= 18:
             return []
         used = (self.data['today_order'], self.data['support'])
@@ -406,6 +415,8 @@ class Campaign:
         return options + [choice for row in proposal_rows(self) for choice in row['choices']]
 
     def _order(self, key):
+        if "photo" in self.data:
+            return pixel_photo.order(self, key)
         offered = {o['id']: o['label'] for o in self._orders()}
         if key not in offered:
             raise ValueError('这张调度单当前不能签发。')
@@ -475,7 +486,9 @@ class Campaign:
                                for e in reversed(chain[:4]))
             personal_topic = None
             errand = physical_request(text, p['place'])
-            grounded = pixel_correspondence.request_receipt(self, msg, chain)
+            grounded = pixel_photo.testimony(self,n,text) if "photo" in self.data else None
+            if grounded is None:
+                grounded = pixel_correspondence.request_receipt(self, msg, chain)
             if grounded is None:
                 grounded = pixel_whereabouts.answer(self, n, text, chain[0] if chain else None)
             if grounded is None:
@@ -1205,6 +1218,9 @@ class Campaign:
             target = command.get('target', 'step')
             if target not in ('step', 'shift', 'day'):
                 raise ValueError('没有这个时间节点。')
+            if 'photo' in d:
+                pixel_photo.advance(self,target,BOARDS)
+                return self.snapshot()
             start = self.day
             self._step()
             while not d['outcome'] and (
@@ -1240,6 +1256,8 @@ class Campaign:
                 d['pending'].append({'to': n, 'text': text, 'source':e['id'], 'delegation':request, **thread})
                 if request is None:
                     self._promise(text, e['id'], private=n)
+                if "photo" in d:
+                    self._reply()
             else:
                 target = command.get('postedAt', '三层换班板')
                 if target not in ('三层换班板', *BOARDS.values()):
@@ -1281,7 +1299,7 @@ class Campaign:
             )
         shift_day = self.day + (self.hour >= 18)
         next_shift = None if d['outcome'] else {'day': shift_day, 'minute': 18 * 60}
-        briefing = self._brief()
+        briefing = pixel_photo.brief(self) if "photo" in d else self._brief()
         if self.hour < 9 and any(p['assignment'] for p in self.people.values()):
             briefing += f"现行借班单到第{d['loan_end']}天晚班。"
         backend = '本地居民规则 · 私信可用' + self.model_label if self.responder else '本地居民规则 · 私信按本人经历答复'
@@ -1292,7 +1310,7 @@ class Campaign:
                 'mode': 'campaign',
                 'mailDeadlines': pixel_delegation.deadlines(self.day, self.hour),
                 'placeAliases': ALIASES,
-                'opening': 'oldworks' if 'machineWear' in d else 'rupture' if d['damage'] is not None else 'routine',
+                'opening': 'photo' if 'photo' in d else 'oldworks' if 'machineWear' in d else 'rupture' if d['damage'] is not None else 'routine',
                 'map': layout(d['mapVersion']),
                 'seed': d['seed'],
                 'day': self.day,
@@ -1306,9 +1324,10 @@ class Campaign:
                 'proposals': proposal_rows(self),
                 'outcome': d['outcome'],
                 'briefing': briefing,
-                'deskLead': morning_lead(self, DAYS[self.day - 1][0]),
+                'deskLead': None if 'photo' in d else morning_lead(self, DAYS[self.day - 1][0]),
                 'backend': backend,
                 'nextShift': next_shift,
+                'awaitingPhotoChoice': 'photo' in d and not d['photo'].get('filing') and (not d['photo']['venue'] or self.hour == 18),
             }
         )
 
@@ -1325,6 +1344,13 @@ class Campaign:
         game.model_label = "本机模型"
         game.data = deepcopy(state)
         game.data['version'] = 2
+        if ('photo' in game.data and game.day == 1 and game.data.get('outcome')
+                and 'filing' not in game.data['photo'] and 'paper' in game.data['photo']):
+            published = next((e for e in game.data['log'] if e.get('photo') == 'published'), None)
+            if published:
+                published.setdefault('signers', list(game.data['photo']['signed']))
+            game.data['photo']['filing'] = 'post' if published else 'file'
+            game.data['outcome'] = None
         game.data.setdefault('mapVersion', 1)
         pixel_jobs.initialize(game.data)
         game.data.setdefault('relief', [])

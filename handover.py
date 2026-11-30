@@ -89,11 +89,11 @@ class Handover:
         messages = [
             {
                 "role": "system",
-                "content": f"你是{person}，正在决定是否参加联合交班。" "权衡自己的岗位、已经读到的材料和其他人的公开登记，只输出一个可选行动名称。",
+                "content": f"你是{person}，正在决定是否参加联合交班。" "权衡自己的岗位、已经读到的材料和其他人的公开登记，",
             },
             {"role": "user", "content": json.dumps(view, ensure_ascii=False)},
         ]
-        return game.decide(person, occasion, messages, options, fallback)
+        return game.decide(person, occasion, messages, options, fallback, legacy_format="只输出一个可选行动名称。")
 
     def review(self, game, name):
         read = (

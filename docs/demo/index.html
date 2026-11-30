@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#20251f">
+<title>旧照片 · 18 号地堡</title>
+<link rel="stylesheet" href="desk.css">
+<header><a href="#start">18 号地堡</a><a href="https://github.com/jetoffscript/silo">GitHub ↗</a></header>
+<main>
+  <figure><figcaption id="floor"></figcaption><img id="map" alt="" width="870" height="559"></figure>
+  <article aria-live="polite">
+    <p id="clock"></p><h1 id="heading" tabindex="-1"></h1>
+    <section id="mail" aria-label="市长收件箱"></section>
+    <nav id="choices" aria-label="市长的决定"></nav>
+  </article>
+</main>
+<footer>旧照片 · 离线规则实跑回放 · 种子 2</footer>
+<noscript>请启用 JavaScript 查看分支回放。</noscript>
+<script src="replay.js"></script>
+<script>
+const floors = {workshop:"下层 · 机械部", archive:"上层 · IT 部", canteen:"中层 · 农场"};
+const byId = id => document.getElementById(id);
+function showPage() {
+  const key = location.hash.slice(1);
+  const page = Object.hasOwn(photoReplay, key) ? photoReplay[key] : photoReplay.start;
+  byId("map").src = page.image + ".png";
+  byId("map").alt = floors[page.image] + "的游戏平面图";
+  byId("floor").textContent = floors[page.image];
+  byId("clock").textContent = "市长办公室　/　第 " + page.day + " 天　" + page.time;
+  byId("heading").textContent = page.heading;
+  byId("mail").replaceChildren(...page.letters.map(letter => {
+    const item = document.createElement("blockquote");
+    const sender = document.createElement("cite");
+    sender.textContent = letter.sender + "　" + letter.time;
+    const body = document.createElement("p");
+    body.textContent = letter.text;
+    item.append(sender, body);
+    return item;
+  }));
+  byId("choices").replaceChildren(...page.actions.map(([target, label]) => {
+    const link = document.createElement("a");
+    link.href = "#" + target;
+    link.textContent = label;
+    return link;
+  }));
+}
+showPage();
+addEventListener("hashchange", () => { showPage(); byId("heading").focus(); });
+</script>
+</html>

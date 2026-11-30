@@ -235,7 +235,7 @@ class Session:
         elif kind == 'retry' and isinstance(self.world, Campaign):
             self.crossroad = None
             last = self.world.data
-            opening = 'oldworks' if 'machineWear' in last else 'rupture' if last['damage'] is not None else 'routine'
+            opening = 'photo' if 'photo' in last else 'oldworks' if 'machineWear' in last else 'rupture' if last['damage'] is not None else 'routine'
             self.world = self.attach_residents(Campaign(last['seed'], opening=opening, map_version=last['mapVersion']))
             self.remember_morning(self.world)
         elif kind=='new':
@@ -246,6 +246,8 @@ class Session:
                 raise ValueError('种子须为 0 至 4294967295 的整数。')
             if cmd.get('mode')=='campaign':
                 self.world = self.attach_residents(Campaign(seed, opening=cmd.get('opening', 'seed'), map_version=MAP_VERSION))
+                if cmd.get('opening') == 'photo':
+                    self.perspective = 'mayor'
             elif cmd.get('mode')=='shift':
                 if not self.live_model:
                     raise ValueError('首班排班需要本机模型。十天任期可以直接游玩。')

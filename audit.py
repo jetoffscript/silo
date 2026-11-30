@@ -8,10 +8,10 @@ from pathlib import Path
 from ticket_watch import BEGIN, CLOSE, ticket_action
 from desk_shift import handover_action
 from night import attendance_action
-from inference import ACTION_FORMAT, action_text
+from inference import ACTION_FORMAT, action_text, split_priority
 from council import PILOT
 from dispatch import DEPARTMENT
-from replay import read_events
+from replay import open_log, read_events
 from world import ARCHIVIST, LOCATIONS, READER, SHIRLEY, WORKER
 from petition import (
     AGREED,
@@ -189,9 +189,17 @@ class PetitionAudit:
 
 def verify(records):
     result = Audit()
+    plan_addresses = False
     action_format = ACTION_FORMAT
+    letters = {}
     inputs = {}
     active_tickets = {}
+    drafts = {}
+    awaiting_delivery = {}
+    receipt_tasks = {}
+    planned_sends = {}
+    trial_request = None
+    desk_posted = None
     forwarded = None
     decisions = {}
     received = set()
@@ -229,12 +237,66 @@ def verify(records):
                         cause.get("occasion") == "起草联班修订案" and cause["resident"] == e["sender"],
                         "协调席回执与提议人的选择不符",
                     )
+        if kind == "resident_message" and "letter_id" in e:
+            letters[e["letter_id"]] = (e["sender"], e["recipient"])
+        if kind == "social_input":
+            drafts[seq] = e
+        elif kind == "social_choice":
+            prompt = drafts.pop(e["input_seq"], {})
+            check((prompt.get("time"), prompt.get("resident"), prompt.get("reply_to")) ==
+                  (e["time"], e["resident"], e["reply_to"]), "正文与收件选择缺少同一份输入")
+            if "stance" in e:
+                from work_account import reply_stances, receipt_reply
+                view = json.loads(prompt["messages"][-1]["content"])
+                q = view["本信请求"]
+                stance = action_text(e["raw"])
+                check(q["被请求人"] == e["resident"] and q["发件人"] == prompt["recipient"] and q["信号"] == e["reply_to"],
+                      "分工回信的经办人与来信方向不符")
+                check(view["答复态度"] == list(reply_stances(q)), "回信的可选态度与工时预算不一致")
+                body = receipt_reply(view["我的分工记录"], q, stance, q["发件人原文"]) if stance in reply_stances(q) else ""
+                check(e["stance"] == stance and e.get("text") == body, "分工回信的正文与可见簿册或态度不符")
+            if e["status"] == "送达":
+                awaiting_delivery[e["resident"]] = (prompt.get("recipient"), e.get("text", e["raw"]), e["reply_to"], e["time"])
+        elif kind == "trial_desk_request":
+            check(trial_request is None, "重复登记待发对照请求")
+            trial_request = (e["sender"], e["recipient"], e["text"])
+        elif kind == "kit_posted":
+            desk_posted = seq
+        elif kind == "resident_message" and "letter_id" in e and e["source"] == "对照试验来信":
+            check(trial_request == (e["sender"], e["recipient"], e["text"]) and desk_posted == seq-1
+                  and e["reply_to"] == 0 and "decision_seq" not in e, "对照投递与登记内容或时机不符")
+            trial_request = None
+        elif kind == "plan_review" and e["action"] == "寄出":
+            cause = decisions.get(seq-1, {})
+            check(cause.get("resident") == e["resident"] and cause.get("occasion") == "重审个人计划"
+                  and cause.get("action") == "寄出", "私人待办未确认寄出")
+            planned_sends[e["resident"]] = (e["recipient"], e["text"], e["time"])
+        elif kind == "resident_message" and e.get("source") == "个人计划寄信":
+            check(planned_sends.pop(e["sender"], None) == (e["recipient"], e["text"], e["time"]), "投递与待办不符")
+        elif kind == "resident_message" and e.get("source") == "缺签回执转交":
+            task, cause = receipt_tasks.pop(e["sender"], ("", {}))
+            check(cause.get("time") == e["time"] and cause.get("action") == "转交回执给"+e["recipient"]
+                  and not cause.get("fallback") and e.get("reply_to") == 0
+                  and ("你已从"+e.get("receipt_via", "")+"取得这份原始回执："+e["text"]+" 下一班") in task,
+                  "所传回执与发件人知情来源、收件决定或原文不符")
+        elif kind == "resident_message" and "letter_id" in e:
+            check(awaiting_delivery.pop(e["sender"], None) ==
+                  (e["recipient"], e["text"], e["reply_to"], e["time"]), "自主私信与选定的收件人或正文不符")
+            cause = decisions.get(e.get("decision_seq"), {})
+            if "reply_to" in cause:
+                check(cause["reply_to"] == e["reply_to"], "投递与选择时处理的原信不符")
+            check(cause.get("resident") == e["sender"] and cause.get("action") == e["recipient"]
+                  and cause.get("occasion") == ("处理自主来信" if e["reply_to"] else "主动联系同事"),
+                  "自主投递缺少本人选择该收件人的记录")
         if kind == "start":
+            plan_addresses = e.get("plan_addresses",False)
             action_format = e.get("action_format", 1)
         elif kind == "session_restored":
             saved = e.get("checkpoint")
             restored = saved is None
             if saved is not None:
+                letters.update({m["id"]: (m["sender"], m["recipient"])
+                                for m in saved.get("free_contact", {}).get("letters", [])})
                 watch = saved.get("ticket_watch", {})
                 claims = saved.get("desk_shift", {}).get("claims", {}) | watch.get("claims", {})
                 active_tickets = {holder: owner for owner, holder in claims.items()
@@ -277,21 +339,36 @@ def verify(records):
         elif kind == "action_input":
             try:
                 view = json.loads(e["messages"][-1]["content"])
-                inputs[e["resident"]] = (e["time"], view, seq)
+                inputs[e["resident"]] = (e["time"], view, seq, e.get("asks_priority", False))
             except (KeyError, IndexError, ValueError, TypeError):
                 check(False, "行动输入无法解析")
         elif kind == "resident_decision" and "raw" in e:
             result.choices += 1
             who, action, options = e["resident"], e["action"], e["options"]
-            when, view, input_seq = inputs.pop(who, (None, {}, None))
+            when, view, input_seq, asks_priority = inputs.pop(who, (None, {}, None, False))
             if "input_seq" in e:
                 check(e["input_seq"] == input_seq, "决策引用的模型输入序号不符")
             decisions[seq] = e
-            check(when == e["time"] and view.get("可选行动") == options, "选择与该居民同一时刻的模型输入不匹配")
+            if e.get("occasion") == "缺签回执处置":
+                receipt_tasks[who] = (view.get("眼下的事", ""), e)
+            check(when == e["time"] and view.get("可选行动", view.get("答复态度")) == list(options), "选择与该居民同一时刻的模型输入不匹配")
             check(action in options, "执行动作超出允许列表")
-            raw = action_text(e["raw"], 0)
+            action_part, priority = split_priority(e["raw"]) if asks_priority else (e["raw"], None)
+            check(("priority" in e) == asks_priority, "当场取舍的记录与本次输入不符")
+            if asks_priority:
+                check(e.get("priority") == (None if e["fallback"] else priority), "当场取舍与模型原答不符")
+            raw = action_text(action_part, 0)
             if "normalized" in e:
-                raw = action_text(e["raw"], action_format)
+                raw = action_text(action_part, action_format)
+                if plan_addresses and e.get("occasion") == "个人计划对象":
+                    from personal_plans import plan_contact
+                    raw = plan_contact(raw, options)
+                if "reply_to" in e:
+                    sender, recipient = letters.get(e["reply_to"], (None, None))
+                    check(e.get("occasion") == "处理自主来信" and recipient == who
+                          and view.get("可以寄给") == [sender], "回信选择与本人正在处理的来信不符")
+                    if raw == "回信" and recipient == who:
+                        raw = sender
                 if e.get("occasion") in ("第二班点名", "第三班点名") and who in LOCATIONS:
                     raw = attendance_action(who, raw)
                 elif e.get("occasion") == "交接去留":
@@ -337,6 +414,12 @@ def verify(records):
             shared = e["shared_to"]
             earned = set(attended) | ({shared} if shared else set())
             check(earned == set(completed) and len(earned) == len(completed), "结单数量与出勤及转交不符")
+    if trial_request is not None:
+        result.errors.append("登记的对照信未投递。")
+    if drafts or awaiting_delivery:
+        result.errors.append("自主通信缺少正文决定或实际投递。")
+    if planned_sends:
+        result.errors.append("私人待办已选寄出但缺少实际投递。")
     if petition.awaiting_empty:
         result.errors.append("联名收件已截止，市长缺少空件登记。")
     if forwarded is not None:
@@ -350,12 +433,13 @@ def check_examples(root):
 
     counts = []
     pair = {}
-    for folder in ("领班来信", "两日交班", "两封私信", "排班期限", "夜班", "个人交接", "市长夜班答复", "正式改签", "交接开工", "交接单跟进", "交接动作识别", "对账后续班", "空台记忆", "林禾核实私信", "机械部限时巡检", "巡检进度通报", "巡检接手通报", "夜班器材交接"):
-        files = sorted((root / folder).glob("*.jsonl"))
+    for folder in ("领班来信", "两日交班", "两封私信", "排班期限", "夜班", "个人交接", "市长夜班答复", "正式改签", "交接开工", "交接单跟进", "交接动作识别", "对账后续班", "空台记忆", "林禾核实私信", "机械部限时巡检", "巡检进度通报", "巡检接手通报", "夜班器材交接", "自主通信", "明确分工请求", "个人分工记录", "回信工时", "出发前工时", "行动取舍", "回给发件人"):
+        pattern = "*.jsonl.gz" if folder == "自主通信" else "*.jsonl"
+        files = sorted((root / folder).glob(pattern))
         if not files:
             raise ValueError(f"缺少 {folder} 的游戏日志。")
         for path in files:
-            with path.open(encoding="utf-8") as source:
+            with open_log(path) as source:
                 records = list(read_events(source))
             audit = verify(records)
             if audit.errors or audit.limits:
@@ -384,7 +468,7 @@ def main():
                 print(f"{row['file']}　{row['model_calls']} 次推理记录，{row['outcomes']} 个动作与结果")
             print(f"{len(rows)} 份游戏日志通过核对和重演。领班两局的来信、模型、动作顺序与种子相同。")
             return 0
-        with args.file.open(encoding="utf-8") as source:
+        with open_log(args.file) as source:
             result = verify(read_events(source))
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as e:
         parser.exit(2, f"无法核对日志：{e}\n")

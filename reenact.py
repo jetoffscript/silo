@@ -8,16 +8,18 @@ from tempfile import TemporaryDirectory
 
 from checkpoint import restore_data, save
 from game import Game
-from replay import read_events
+from replay import open_log, read_events
 from world import CORE, LOCATIONS
 
 # Compare player-visible deliveries, world outcomes and actual choices. Diagnostic record
 # numbers can change when a menu is skipped or a new instrumentation event is added.
 OUTCOMES = {
-    "kit_posted", "kit_start", "kit_signed", "kit_interrupted",
+    "plan_created", "plan_review",
+    "supplement_depart", "supplement_arrival", "receipt_read", "supplement_start", "supplement_signed", "supplement_interrupted",
+    "social_choice", "kit_posted", "kit_start", "kit_signed", "kit_interrupted",
     "pump_open", "pump_view", "pump_concern", "pump_depart", "pump_arrival", "pump_start", "pump_entry",
     "pump_interrupted", "pump_ruling",
-    "trial_private_letter", "desk_sighting", "ticket_action", "desk_intent", "desk_claim", "desk_return", "work_entry",
+    "trial_desk_request", "trial_private_letter", "desk_sighting", "ticket_action", "desk_intent", "desk_claim", "desk_return", "work_entry",
     "revision_registered", "third_attendance", "night_plan", "term_issued", "term_signature", "term_attendance", "night_attendance",
     "delivered",
     "reply",
@@ -56,7 +58,7 @@ class RecordedModel:
         for record in records:
             kind = record["event"]
             who = record.get("resident") or record.get("sender")
-            if kind in {"model_input", "action_input"}:
+            if kind in {"model_input", "action_input", "social_input"}:
                 call = {
                     "seq": record["seq"],
                     "messages": record["messages"],
@@ -70,7 +72,7 @@ class RecordedModel:
                 pending[who]["error"] = record["detail"]
             elif kind == "reply" and who in pending:
                 pending.pop(who)["output"] = record["text"]
-            elif kind == "resident_decision" and "raw" in record and who in pending:
+            elif kind in {"resident_decision", "social_choice"} and "raw" in record and who in pending:
                 call = pending.pop(who)
                 call["output"], call["seed"] = record["raw"], record.get("seed")
 
@@ -176,6 +178,16 @@ def reenact(records, until_minute=None, *, legacy_profile=None):
             pump_progress=start.get("pump_progress", False),
             pump_assignment=start.get("pump_assignment", False),
             kit_duty=start.get("kit_duty", False),
+            free_contact=start.get("free_contact", False),
+            work_accounts=start.get("work_accounts", False),
+            reply_timing=start.get("reply_timing", False),
+            departure_timing=start.get("departure_timing", False),
+            decision_priorities=start.get("decision_priorities", False),
+            threaded_replies=start.get("threaded_replies", False),
+            plan_addresses=start.get("plan_addresses",False),
+            personal_plans=start.get("personal_plans",False),
+            receipt_followup=start.get("receipt_followup",False), receipt_copy=start.get("receipt_copy",False),
+            duty_site=start.get("duty_site", "机械部"),
         )
     if initial:
         for name, person in initial["residents"].items():
@@ -188,6 +200,9 @@ def reenact(records, until_minute=None, *, legacy_profile=None):
     boundary = len(records)
     for i, record in enumerate(records):
         kind = record["event"]
+        if kind == "trial_desk_request" and until_minute is not None and game.minutes >= until_minute:
+            boundary = i
+            break
         if kind == "trial_private_letter":
             if record["time"] != game.clock() or skip_tick:
                 raise ValueError("对照私信的时刻与重演时钟不符。")
@@ -219,7 +234,15 @@ def reenact(records, until_minute=None, *, legacy_profile=None):
             game.turn(record["command"])
             skip_tick = True
         else:
-            game.wait()
+            request = records[i-1] if i else {}
+            if request.get("event") == "trial_desk_request":
+                from trial_mail import wait_with_desk_request
+                if request["time"] != game.clock():
+                    raise ValueError("对照请求的登记时间与存档不符。")
+                wait_with_desk_request(game, request["sender"], request["recipient"], request["point"], request["text"],
+                                       priorities_on_delivery=request.get("priorities_on_delivery", False))
+            else:
+                game.wait()
             if record["time"] != game.clock():
                 raise ValueError("等候时间与重演时钟不一致。")
         if model.divergence is not None:
@@ -265,7 +288,7 @@ def main():
     if args.minute is not None and args.minute < 0:
         parser.error("分钟必须为非负数")
     try:
-        with args.file.open(encoding="utf-8") as source:
+        with open_log(args.file) as source:
             records = list(read_events(source))
         game, counts = reenact(records, args.minute, legacy_profile=args.legacy_profile)
         if args.legacy_profile and not any(e["event"] == "world_start" for e in records):

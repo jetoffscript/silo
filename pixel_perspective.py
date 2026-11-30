@@ -4,6 +4,8 @@
 def mayor_view(state):
     """Project public activity and mayor correspondence from the same world."""
     def available(e):
+        if e.get('photo') in ('seen','copy','signed','departure','receipt_read'):
+            return False
         if e.get('tableAction'):
             return False
         if e.get('kind') in ('letter', 'talk'):

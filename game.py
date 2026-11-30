@@ -9,7 +9,7 @@ import re
 from council import Council, HEARINGS, INVITE_ONLY, WITH_REPORT
 from dispatch import Dispatch, MORNING, dispatch_targets
 from handover import DELEGATES, Handover, RELIEF, WITH_COPY, WITHOUT_COPY
-from inference import ACTION_FORMAT, action_text
+from inference import ACTION_FORMAT, PRIORITY_FORMAT, action_text, split_priority
 from night import Night, attendance_action
 from personal_night import PersonalNight
 from ticket_watch import TicketWatch, ticket_action
@@ -33,6 +33,13 @@ from world import (
 )
 
 
+from personal_plans import PersonalPlans, plan_contact
+from receipt_copy import ReceiptFollowup
+from free_contact import FreeContact
+from work_timing import departure_budget
+from work_account import with_account, work_account, reply_stances, receipt_reply
+
+
 def rules_digest():
     root = Path(__file__).resolve().parent
     digest = hashlib.sha256()
@@ -41,6 +48,12 @@ def rules_digest():
         "council.py",
         "dispatch.py",
         "game.py",
+        "personal_plans.py",
+        "receipt_copy.py",
+        "free_contact.py",
+        "work_account.py",
+        "work_timing.py",
+        "duty_site.py",
         "handover.py",
         "http_model.py",
         "inference.py",
@@ -176,7 +189,21 @@ class Game:
         pump_progress=True,
         pump_assignment=True,
         kit_duty=True,
+        free_contact=False,
+        work_accounts=True,
+        reply_timing=True,
+        departure_timing=True,
+        decision_priorities=True,
+        threaded_replies=True,
+        personal_plans=False, plan_addresses=True,
+        receipt_followup=False, receipt_copy=False,
+        duty_site="机械部",
     ):
+        self.plan_addresses = plan_addresses
+        self.personal_plans = personal_plans
+        self.plans = PersonalPlans()
+        self.receipt_followup = receipt_followup
+        self.receipt = ReceiptFollowup(copy=receipt_copy)
         self.respond = respond
         self.log = log
         self.seq = 0
@@ -191,7 +218,13 @@ class Game:
         self.pump_assignment = pump_assignment
         self.pump_progress = pump_progress
         self.pump_enabled = pump_enabled
-        self.pump = PumpRound()
+        self.work_accounts = work_accounts
+        self.reply_timing = reply_timing and work_accounts
+        self.decision_priorities = decision_priorities
+        self.threaded_replies = threaded_replies
+        self.departure_timing = departure_timing and self.reply_timing
+        self.contact = FreeContact(enabled=free_contact)
+        self.pump = PumpRound(department=duty_site)
         self.world = FarmWorld(self.emit, profile, historical)
         self.handover = Handover()
         self.dispatch = Dispatch()
@@ -234,6 +267,8 @@ class Game:
             backend=backend,
             decision_seed=self.decision_seed,
             rules_digest=RULES_DIGEST,
+            personal_plans=self.personal_plans, plan_addresses=self.plan_addresses,
+            receipt_followup=self.receipt_followup, receipt_copy=self.receipt.copy,
             action_format=self.action_format,
             duty_followup=self.duty_followup,
             desk_memory=self.desk_memory,
@@ -241,6 +276,13 @@ class Game:
             pump_progress=self.pump_progress,
             pump_assignment=self.pump_assignment,
             kit_duty=self.kit_duty,
+            free_contact=self.contact.enabled,
+            work_accounts=self.work_accounts,
+            reply_timing=self.reply_timing,
+            departure_timing=self.departure_timing,
+            decision_priorities=self.decision_priorities,
+            threaded_replies=self.threaded_replies,
+            duty_site=self.pump.department,
             night_rules=getattr(self.night, "routine_version", 1),
         )
         self.emit(
@@ -315,11 +357,16 @@ class Game:
         self.term.step(self)
         if self.pump.opened >= 0:
             self.pump.settle(self)
+        self.contact.step(self)
         self.night.step(self)
         self.pump.step(self)
         self.revision.step(self)
         self.ticket_watch.step(self)
         self.desk_shift.step(self)
+        if self.receipt_followup:
+            self.receipt.step(self)
+        if self.personal_plans:
+            self.plans.step(self)
 
     def report_to_mayor(self, sender, text, **evidence):
         self.reports.append((sender, text))
@@ -355,11 +402,11 @@ class Game:
         messages = [
             {
                 "role": "system",
-                "content": "你是机械部的雪莉，认识朱丽叶。根据此刻所知、忧虑、信任和精力，" "选择下一步最值得做的事。只能从可选行动中选一项，只输出行动名称。",
+                "content": "你是机械部的雪莉，认识朱丽叶。根据此刻所知、忧虑、信任和精力，" "选择下一步最值得做的事。只能从可选行动中选一项，",
             },
             {"role": "user", "content": json.dumps(view, ensure_ascii=False)},
         ]
-        choice, _, decision_seq = self.decide(SHIRLEY, occasion, messages, options, "继续值班")
+        choice, _, decision_seq = self.decide(SHIRLEY, occasion, messages, options, "继续值班", legacy_format="只输出行动名称。")
         if choice == "向领班索取抄件":
             self.world.request_copy(decision_seq=decision_seq)
         elif choice == "追问市长":
@@ -378,10 +425,19 @@ class Game:
         choice, _, _ = self.decide(name, occasion, messages, options, fallback)
         return choice
 
-    def decide(self, name, occasion, messages, options, fallback):
+    def decide(self, name, occasion, messages, options, fallback, *, reply_to=None, legacy_format=""):
         if fallback not in options:
             raise ValueError("回退动作必须位于当前允许列表内。")
-        input_seq = self.emit("action_input", resident=name, messages=messages)
+        instruction = PRIORITY_FORMAT if self.decision_priorities else legacy_format
+        if instruction:
+            if messages and messages[0]["role"] == "system":
+                system = dict(messages[0], content=messages[0]["content"] + instruction)
+                messages = [system, *messages[1:]]
+            else:
+                messages = [{"role": "system", "content": instruction}, *messages]
+        messages = with_account(self, name, messages, focus=reply_to)
+        priority_format = {"asks_priority": True} if self.decision_priorities else {}
+        input_seq = self.emit("action_input", resident=name, messages=messages, **priority_format)
         sampling = {}
         try:
             if self.decision_seed is None:
@@ -396,7 +452,14 @@ class Game:
             self.emit("model_error", resident=name, detail=str(error))
             raw = ""
         context = {}
-        normalized = action_text(raw, self.action_format)
+        action, priority = split_priority(raw) if self.decision_priorities else (raw, None)
+        normalized = action_text(action, self.action_format)
+        if self.threaded_replies and occasion == "处理自主来信":
+            original = self.contact.incoming(name, reply_to)
+            if original is not None:
+                context["reply_to"] = original["id"]
+                if normalized == "回信":
+                    normalized = original["sender"]
         if occasion in ("第二班点名", "第三班点名"):
             normalized = attendance_action(name, normalized)
         elif occasion == "交接去留":
@@ -405,8 +468,12 @@ class Game:
             active = self.ticket_watch.active_ticket(self.desk_shift, name)
             context["active_ticket"] = active
             normalized = ticket_action(normalized, options, active, self.action_format)
+        if self.plan_addresses and occasion == "个人计划对象":
+            normalized = plan_contact(normalized, options)
         choice = normalized
         valid = choice in options
+        if self.decision_priorities:
+            context["priority"] = priority if valid else None
         if not valid:
             choice = fallback
         decision_seq = self.emit(
@@ -425,7 +492,7 @@ class Game:
         )
         return choice, valid, decision_seq
 
-    def civic_decision(self, name, occasion, task, options, fallback):
+    def civic_decision(self, name, occasion, task, options, fallback, *, compare_departure=False):
         person = self.world.people[name]
         view = {
             "工作": task,
@@ -435,11 +502,17 @@ class Game:
             "个人经历": recall(person.observations, task),
             "可选行动": options,
         }
+        if compare_departure and self.departure_timing:
+            view["出发前工时"] = departure_budget(self, name)
+        self.contact.offer(self, name, task)
+        letters = self.contact.local(name)
+        if letters:
+            view["本班自主通信"] = [[m["sender"], m["recipient"], m["text"]] for m in letters[-4:]]
         messages = [
-            {"role": "system", "content": f"你是{name}，正在做{occasion}的决定。根据自己的职责、往来与精力选一项，只输出行动名称。"},
+            {"role": "system", "content": f"你是{name}，正在做{occasion}的决定。根据自己的职责、往来与精力选一项，"},
             {"role": "user", "content": json.dumps(view, ensure_ascii=False)},
         ]
-        return self.decide(name, occasion, messages, options, fallback)
+        return self.decide(name, occasion, messages, options, fallback, legacy_format="只输出行动名称。")
 
     def reader_action(self, question):
         person = self.world.people[READER]
@@ -459,7 +532,7 @@ class Game:
                 "role": "system",
                 "content": "你是晚班领班。现在要处理雪莉的私信。信任以 0 到 100 表示。"
                 "你倾向于私下帮助信赖的同事。如果顾虑较多又不信任来信人，你倾向于让市长知情。"
-                "精力不足或拿不定主意时，你倾向于先搁置这封信。结合你对雪莉本人的看法选择，只输出一个行动名称。",
+                "精力不足或拿不定主意时，你倾向于先搁置这封信。结合你对雪莉本人的看法选择，",
             },
             {"role": "user", "content": json.dumps(view, ensure_ascii=False)},
         ]
@@ -468,7 +541,7 @@ class Game:
             self.pending_reader_inquiry = (question, self.minutes + 3)
             self.emit("inquiry_unchanged", resident=READER, reason="本人所见与上次暂缓时相同", retry_in_minutes=3)
             return
-        choice, valid, decision_seq = self.decide(READER, "处理雪莉的核实来信", messages, options, "先不回")
+        choice, valid, decision_seq = self.decide(READER, "处理雪莉的核实来信", messages, options, "先不回", legacy_format="只输出一个行动名称。")
         if choice == "先不回":
             self.reader_deferred_view = view_hash if valid else None
             self.pending_reader_inquiry = (question, self.minutes + 3)
@@ -771,7 +844,18 @@ class Game:
                 )
             else:
                 answer = receipts.get(name)
+            if answer is None and self.reply_timing:
+                focus = f"市长-{len(self.history[name]) - 1}"
+                account = work_account(self, name, focus)
+                request = next((r for r in account.get("收到的分工请求", []) if r["信号"] == focus), None)
+                if request:
+                    choices = reply_stances(request)
+                    prompt = [{"role": "system", "content": f"你是{name}。根据个人工作情况决定怎么回复市长，"},
+                              {"role": "user", "content": json.dumps({"市长来信": latest, "答复态度": choices}, ensure_ascii=False)}]
+                    stance, _, _ = self.decide(name, "回复市长的分工请求", prompt, choices, "暂不承诺", reply_to=focus, legacy_format="只输出一种态度。")
+                    answer = receipt_reply(account, request, stance, latest)
             if answer is None:
+                messages = with_account(self, name, messages, conversation=True)
                 self.emit("model_input", resident=name, messages=messages)
                 try:
                     answer = self.respond(messages).strip()

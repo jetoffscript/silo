@@ -60,7 +60,7 @@ def play(game, save_path=None):
                 print("排班单已发。输入“下一项日程”查看回签或首班点名。")
             elif game.term.closed:
                 if game.pump.opened >= 0 and not game.pump.closed:
-                    print("泵房巡检进行中。输入“等到来信”查看申请或巡检回执，“日程”查看期限。")
+                    print(f"{game.pump.spec.short}巡检进行中。输入“等到来信”查看申请或巡检回执，“日程”查看期限。")
                 elif game.desk_shift.remaining(game):
                     print("第三班已点名。输入“下一项日程”查看交接与开工回执。")
                 elif game.ticket_watch.remaining(game):
@@ -215,6 +215,8 @@ def play(game, save_path=None):
                     schedule += (game.minutes + game.desk_shift.remaining(game),)
                 elif game.ticket_watch.remaining(game):
                     schedule += (game.minutes + game.ticket_watch.remaining(game),)
+                if game.receipt_followup and game.pump.kit and not game.pump.kit.signed:
+                    schedule += (game.revision.roll_at(game)+720,)
                 schedule = sorted((*schedule, *(t for t,_ in game.pump.calendar(game))))
             target = next((t for t in schedule if t > game.minutes), game.minutes)
             ticks = {
@@ -258,6 +260,12 @@ def main():
     parser.add_argument("--advance", type=int, default=0, metavar="分钟", help="发信后继续推进的分钟数")
     parser.add_argument("--api-base", help="可选的聊天模型 API 基址，例如 http://127.0.0.1:8080/v1")
     parser.add_argument("--api-model", help="与 --api-base 搭配的服务端模型名，可通过 SILO_API_KEY 提供密钥")
+    parser.add_argument("--receipt-copy", action=argparse.BooleanOptionalAction, default=None, help="在交接台留存缺签回执副本")
+    comm = parser.add_mutually_exclusive_group()
+    comm.add_argument("--free-contact", dest="free_contact", action="store_true", help="开放居民自主通信")
+    comm.add_argument("--no-free-contact", dest="free_contact", action="store_false", help="关闭居民自主通信，保留原有业务通知")
+    parser.set_defaults(free_contact=None)
+    parser.add_argument("--duty-site", choices=("农场", "机械部"), help="本班巡检部门，可在发单前选择")
     parser.add_argument("--residents", type=Path, default=DEFAULT_PROFILES, help="居民初始属性 JSON")
     parser.add_argument("--load", type=Path, help="从 JSON 存档继续，创建一份新的日志")
     sampling = parser.add_mutually_exclusive_group()
@@ -297,9 +305,19 @@ def main():
     print(f"日志　{path.resolve()}", flush=True)
     with path.open("x", encoding="utf-8") as log:
         try:
-            game = Game(respond, log, args.residents, args.trace)
+            game = Game(respond, log, args.residents, args.trace, free_contact=True, work_accounts=True, personal_plans=True, receipt_followup=True, receipt_copy=True)
             if args.load:
                 restore(game, args.load)
+            if args.receipt_copy is not None:
+                if game.receipt.offered and args.receipt_copy != game.receipt.copy:
+                    raise ValueError("副本已供翻阅，不能回改留存方式。")
+                game.receipt.copy = args.receipt_copy
+            if args.free_contact is not None:
+                game.contact.enabled = args.free_contact
+            if args.duty_site:
+                if game.pump.opened >= 0 and game.pump.department != args.duty_site:
+                    raise ValueError("巡检单已发出，不能更换本班部门。")
+                game.pump.department = args.duty_site
             if args.sample:
                 game.decision_seed = secrets.randbits(32)
             elif args.decision_seed is not None:
