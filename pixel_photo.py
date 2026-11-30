@@ -3,6 +3,7 @@ import pixel_photo_after as aftermath
 from world import ROSTER
 from pixel_society import ON_DUTY
 from pixel_whereabouts import stamp
+from pixel_perspective import visible_to_mayor
 
 VENUES = {"archive": "上层档案室", "canteen": "中层食堂"}
 MAYOR = "市长"
@@ -77,11 +78,9 @@ def brief(g):
         return c["receipt"] + "　请选择公开回执或私下存档。"
     if not c["venue"]:
         return "朱丽叶越过山丘后，下层找到一张旧合影。读两封来信，再选今晚的核对地点。只有一张原件，两场赶不及。"
-    return {
-        8: "地点已定。点「一步」等居民捎信，中午发邀请前仍可改地点。",
-        12: "口信已经送达。可以写信问居民「你亲眼见过照片吗？」再点「一步」看谁赴约。",
-        16: "居民已决定是否赴约。点「一步」到晚间翻看回执。",
-    }[g.hour]
+    if not c["invited"]:
+        return "地点已定，中午寄出邀请。点「一步」推进到下一件市长可见的事。"
+    return "邀请已寄出。可以写信问居民，也可以等核对桌送来回执。"
 
 
 def order(g, key):
@@ -231,44 +230,39 @@ def examine(g, c):
 
 def advance(g, target, boards):
     c = g.data["photo"]
-    if c.get("filing"):
-        while not g.data['outcome']:
-            for p in g.people.values():
-                p['route'] = [p['route'][-1]]
-            if g.day==1:
-                g.data.update(day=2,hour=8)
-                aftermath.morning(g,c,boards)
-            elif g.hour==8:
-                g.data['hour']=12
-                aftermath.midday(g)
-            elif g.hour==12:
-                g.data['hour']=16
-                aftermath.decide(g,c)
-            else:
-                g.data['hour']=18
-                aftermath.close(g,c)
-            stamp(g)
-            if g.hour==8 and (listener:=getattr(g,'on_morning',None)):
-                listener(g)
-            if target=='step' or (target=='day' and g.hour==8):
-                break
-        return
     if not c["venue"]:
         raise ValueError("请先安排旧照片核对地点。")
-    if g.hour == 18:
+    if c.get("paper") and not c.get("filing"):
         raise ValueError("回执已送达，请选择公布或存档。")
-    while g.hour < 18:
+    if g.day == 2 and "minuteOfHour" not in c:
+        c["legacyThroughHour"] = g.hour
+
+    hearing = {12 * 60: invitations, 16 * 60: depart, 18 * 60: examine}
+    while not g.data["outcome"]:
+        offset = len(g.data["log"])
+        minute = (g.minute + 15) % (24 * 60)
+        g.data["hour"], c["minuteOfHour"] = divmod(minute, 60)
+        if not minute:
+            g.data["day"] += 1
+        if not 8 * 60 <= minute <= 18 * 60:
+            continue
         for p in g.people.values():
             p["route"] = [p["route"][-1]]
-        hour, operation = {8: (12, invitations), 12: (16, depart), 16: (18, examine)}[
-            g.hour
-        ]
-        g.data["hour"] = hour
-        operation(g, c)
-        g._reply()
+
+        if g.day == 1:
+            if minute in hearing:
+                hearing[minute](g, c)
+                g._reply()
+        else:
+            aftermath.tick(g, c, boards)
         stamp(g)
-        if target == "step":
-            break
+        dawn = minute == 8 * 60
+        if dawn and (listener := getattr(g, "on_morning", None)):
+            listener(g)
+        if c.get("paper") and not c.get("filing"):
+            return
+        if (target == "step" and any(visible_to_mayor(e) for e in g.data["log"][offset:])) or (target == "day" and dawn):
+            return
 
 
 def testimony(g, n, text):

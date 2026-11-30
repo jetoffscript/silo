@@ -93,10 +93,6 @@ SUPPERS = (
 COUNCIL = '中层换班板'
 
 
-def clock(hour):
-    return f'{hour:02d}:00'
-
-
 def floor_at(name, place):
     for level, prefix in enumerate(('下层', '中层', '上层'), 1):
         if place.startswith(prefix):
@@ -220,6 +216,14 @@ class Campaign:
     def hour(self):
         return self.data['hour']
 
+    @property
+    def minute(self):
+        return self.hour * 60 + self.data.get('photo', {}).get('minuteOfHour', 0)
+
+    @property
+    def time(self):
+        return f'{self.hour:02d}:{self.minute % 60:02d}'
+
     def _roll(self, name, purpose, *, hour=None):
         bits = f"{self.data['seed']}/{self.day}/{self.hour if hour is None else hour}/{name}/{purpose}".encode()
         return int.from_bytes(blake2b(bits, digest_size=4).digest(), 'big') % 100
@@ -229,7 +233,7 @@ class Campaign:
         e = {
             'id': f'c{len(log) + 1}',
             'day': self.day,
-            'time': clock(self.hour),
+            'time': self.time,
             'kind': kind,
             'from': sender,
             'to': target,
@@ -322,7 +326,7 @@ class Campaign:
             if 'loanEnd' in e:
                 p['observed_loan'] = {'mode': e['loanMode'], 'end': e['loanEnd']}
             self._remember(name, e['tag'], f"在{p['place']}读到{e['from']}的原文：{e['text']}", key,
-                           observed_at=(self.day, clock(self.hour)))
+                           observed_at=(self.day, self.time))
             if e.get('photo') == 'published':
                 read = self._action(name,'在'+p['place']+'读到回执：'+e['text'], 'receipt_read')
                 read.update(photo='receipt_read', because=key, account=e['text'], signers=e.get('signers', []))
@@ -472,7 +476,7 @@ class Campaign:
             p = self.people[n]
             context = [
                 f"我是{ROSTER[n]['部门']}的{ROSTER[n]['岗位']}。{p['priority']}",
-                f"第{self.day}天 {clock(self.hour)}，我在{p['place']}，{p['activity']}。",
+                f"第{self.day}天 {self.time}，我在{p['place']}，{p['activity']}。",
                 f"欠我{p['debt']}班轮休，精力{p['energy']}。",
                 *recall([f"〔{m['basis']}〕{m['text']}" for m in p['memory'] if m['basis'] not in ('市长来信','本人去信')], text),
             ]
@@ -1314,8 +1318,8 @@ class Campaign:
                 'map': layout(d['mapVersion']),
                 'seed': d['seed'],
                 'day': self.day,
-                'time': clock(self.hour),
-                'minute': self.hour * 60,
+                'time': self.time,
+                'minute': self.minute,
                 'people': public,
                 'events': sorted(log, key=lambda e: (e['day'], e['time'])),
                 'inbox': [e for e in log if e['to'] == MAYOR],

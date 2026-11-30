@@ -519,6 +519,7 @@ function controls() {
     "#orders button,button[data-busy],#dialog-body button[type=submit]",
   ))
     b.disabled = pending || (b.hasAttribute("data-world") && over);
+  $("step").title = state.opening === "photo" ? "推进到下一件市长能看见的事" : "推进一步";
   $("fast-day").hidden = state.mode === "shift" || state.opening === "photo";
   $("play").disabled = over || (!run && $("step").disabled);
   $("play").setAttribute("aria-label", run ? "暂停" : "运行");
@@ -554,6 +555,9 @@ function start(mode) {
   if (state.mode === "shift" && mode === "shift" && !state.nextShift) {
     toast("班表仍待签发。请签发正式排班，或点“一步”继续观察。");
     return;
+  }
+  if (state.opening === "photo" && mode === "shift") {
+    return act({ type: "advance", target: "shift" });
   }
   const next = state.nextShift;
   const target = mode === "shift" && next ? stamp(next) : null;

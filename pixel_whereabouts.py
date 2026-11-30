@@ -5,13 +5,16 @@ from pixel_society import requested_day
 
 
 def stamp(game, *, old_save=False):
+    minute = game.minute % 60
     for person in game.people.values():
         if old_save and 'whereabouts' in person:
             continue
         rows = person.setdefault('whereabouts', [])
-        if rows and (rows[-1]['day'],rows[-1]['hour']) == (game.day,game.hour):
+        if rows and (rows[-1]['day'],rows[-1]['hour'],rows[-1].get('minute', 0)) == (game.day,game.hour,minute):
             continue
         rows.append(dict(day=game.day,hour=game.hour,place=person['place'],activity=person['activity'],assignment=person['assignment'],shift=person['shift']))
+        if minute:
+            rows[-1]['minute'] = minute
 
 
 def answer(game, name, text, parent=None):
@@ -37,7 +40,7 @@ def answer(game, name, text, parent=None):
     rows = [r for r in game.people[name]['whereabouts'] if r['day'] == day]
     exact = re.search(r'(?<!\d)(\d{1,2})[:：](\d{2})(?!\d)', text)
     if exact:
-        rows = [r for r in rows if r['hour'] == int(exact[1]) and exact[2] == '00']
+        rows = [r for r in rows if r['hour'] == int(exact[1]) and int(exact[2]) == r.get('minute', 0)]
     elif re.search(r'上午|早上|早班|午前|午饭前',text):
         rows = [r for r in rows if r['hour'] < 12]
     elif '中午' in text:
@@ -49,8 +52,8 @@ def answer(game, name, text, parent=None):
     elif re.search(r'现在|此刻|这会儿|这时',text):
         rows = rows[-1:] if day == game.day else []
     elif parent and '当时' in text:
-        rows = [r for r in rows if f"{r['hour']:02d}:00" == parent['time']]
+        rows = [r for r in rows if f"{r['hour']:02d}:{r.get('minute', 0):02d}" == parent['time']]
     if not rows:
         return f'我的在岗簿没有第{day}天所问时段的位置记录，不能确认那时在哪儿。', None
-    stops = '；'.join(f"{r['hour']:02d}:00在{r['place']}，{r['activity']}" for r in rows)
+    stops = '；'.join(f"{r['hour']:02d}:{r.get('minute', 0):02d}在{r['place']}，{r['activity']}" for r in rows)
     return f'翻我自己第{day}天的在岗簿：{stops}。', None
