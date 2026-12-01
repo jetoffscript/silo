@@ -1677,23 +1677,29 @@ form button[type="submit"],
 #mail-search summary { cursor: pointer; width: fit-content; }
 #mail-query { width: min(100%, 24rem); margin: .4rem 0; padding: .45rem; font: inherit; }
 
-#field-guide {
-  width: min(540px, calc(100% - 24px)); max-height: 92dvh; padding: 0;
-  color: var(--text); background: var(--panel); border: 1px solid #798069; border-radius: 5px;
+#field-guide { padding: 10px 16px; background: #30362c; border-left: 3px solid var(--gold); }
+.guide-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#guide-title { color: var(--pale); font-size: 16px; }
+#guide-copy { line-height: 1.65; margin: 4px 0; }
+#guide-next { color: var(--gold); text-decoration: underline; text-underline-offset: 3px; }
+body[data-tour="archive"] #floor-tags, body:is([data-tour="water"],[data-tour="backlog"]) #map-objects { z-index: 4; }
+body[data-tour="archive"] [data-room="上层档案室"],
+body[data-tour="water"] [data-object="water"],
+body[data-tour="backlog"] [data-object="backlog"],
+body[data-tour="order"] #orders :is([data-order="one"], [data-order="extend"]) {
+  opacity: 1; pointer-events: auto; z-index: 2; outline: 3px solid #ffcf68;
+  outline-offset: 2px; box-shadow: 0 0 0 5px #222a20; background-color: #e9c46b28;
 }
-#field-guide::backdrop { background: #0b100bba; }
-#field-guide h2 { font: 600 19px var(--serif); }
-.guide-content { padding: 12px 18px 16px; }
-#guide-stops { display: flex; margin-bottom: 12px; border-bottom: 1px solid var(--edge); }
-#guide-stops button { flex: 1; min-height: 36px; color: var(--muted); border-bottom: 2px solid transparent; }
-#guide-stops [aria-current] { color: var(--gold); border-color: var(--gold); }
-#guide-heading { font-size: 17px; }
-#guide-intro, #guide-detail, #guide-actions { line-height: 1.6; margin: .4rem 0; }
-#guide-map { position: relative; margin: 10px 0; }
-#guide-map canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
-#guide-places button { position: absolute; transform: translate(-50%, -50%); min-height: 30px; padding: 2px 6px; font-size: 13px; color: var(--text); background: #21271f; border: 1px solid #beb99d; border-radius: 3px; }
-#guide-places [aria-pressed="true"] { color: #272719; background: #f1d28e; border-color: #fff2c8; }
-#guide-actions { padding-left: 1.6rem; }
-#guide-actions li { margin: .85rem 0; }
-.guide-footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: 12px; }
-#guide-next { margin-left: auto; }
+body[data-tour="water"] [data-object="water"]::after,
+body[data-tour="backlog"] [data-object="backlog"]::after {
+  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+  background: #ffcf68; color: #25271f; padding: 1px 6px; font-weight: 700; white-space: nowrap;
+}
+body[data-tour="water"] [data-object="water"]::after { content: "水尺"; }
+body[data-tour="backlog"] [data-object="backlog"]::after { content: "检修工单"; }
+@media (max-width: 760px) {
+  body[data-tour] .choosing-entry .desk { order: initial; }
+}
+body:is([data-tour="archive"], [data-tour="water"], [data-tour="backlog"]) .map-object {
+  border-color: #cbb987;
+}

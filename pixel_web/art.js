@@ -247,6 +247,7 @@ export class SiloMap {
     const tools = (this.objectAreas.get(floor) || []).filter(item => item.room === name)
       .map(item => ({label: item.label, inspect: () => this.onInspect?.(item.kind, floor)}));
     this.roomWatch.open(name, sign, this.roomPlans.get(floor), this.drawnPeople || [], keyboard, tools);
+    this.onInspectRoom?.(name);
   }
   installKeyboard() {
     const panel = this.canvas.parentElement;

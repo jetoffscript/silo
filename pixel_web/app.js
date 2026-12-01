@@ -82,20 +82,15 @@ dialog.addEventListener("click", (e) => {
 });
 const guide = installFieldGuide(scene, {
   pause: stop,
-  visit(floor, room) {
+  floor(number) {
     returnToPresent();
     if (selected) unfollow();
-    scene.setFloor(floor, true);
+    scene.setFloor(number, true);
     scene.draw();
-    scene.inspectRoom(room);
-    scene.roomWatch.panel.scrollIntoView({block: "center"});
-    scene.roomWatch.closeButton.focus({preventScroll: true});
   },
-  desk() {
-    const target = $("entry").hidden ? $("desk-heading") : $("entry-campaign");
-    target.scrollIntoView({block: "center"});
-    target.focus({preventScroll: true});
-  },
+  enterDesk: dismissEntry,
+  state: () => state,
+
 });
 function showConnection(message) {
   conn.hidden = false;
@@ -225,6 +220,7 @@ async function act(cmd, opts = {}) {
     if (opts.close && dialog.open) dialog.close();
     apply(data, ["new", "load", "retry", "revisit", "rewind"].includes(cmd.type));
     if (opts.message) toast(opts.message);
+    guide.committed(cmd);
     ok = true;
   } catch (e) {
     reportError(
@@ -274,6 +270,7 @@ function apply(data, reset) {
   const old = state;
   const reading = !old ? previousReading(data) : null;
   state = data;
+  if (reset && old) guide.close();
   scene.roomWatch.clearReceipt();
   if(encounters.event&&(reset||!data.events.some(e=>e.id===encounters.event.id&&e.duringWalk)))returnToPresent();
   if(!$("entry").hidden && (data.revision>0||data.resumed))dismissEntry();
@@ -673,7 +670,7 @@ document.addEventListener("keydown", (e) => {
     e.code === "Space" &&
     !e.repeat &&
     !dialog.open &&
-    !$("field-guide").open &&
+    $("field-guide").hidden &&
     !e.altKey &&
     !e.metaKey &&
     !e.ctrlKey &&
@@ -1468,13 +1465,14 @@ function inspectStock(kind, env) {
       ),
     );
 }
+scene.onInspectRoom = name => guide.sawRoom(name);
 scene.onInspect=(kind,floor)=>{
   if (kind === "lamp-rack" || kind === "bench-lamps") {
     inspectLamps(kind);
     return;
   }
   const env=state.environment;if(!env)return;
-  if(kind==="harvest" || kind==="backlog"){inspectStock(kind,env);return;}
+  if(kind==="harvest" || kind==="backlog"){inspectStock(kind,env);guide.inspected(kind);return;}
   if(kind==="water"){
     showDialog("灌溉明渠 · 水尺");
     const readout=el("p","level-reading",env.water+" / 6 格");
@@ -1482,6 +1480,7 @@ scene.onInspect=(kind,floor)=>{
     body.append(readout,meter);
     const report=state.inbox.findLast(e=>e.to==="市长"&&e.day===state.day&&e.meter===env.water);
     if(report)body.append(objectRecord(report));
+    guide.inspected(kind);
     return;
   }
   const stage=env.board;
