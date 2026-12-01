@@ -46,6 +46,7 @@
               <span class="section-icon" data-icon="layers"></span>地堡平面图
             </h2>
             <div class="map-head-actions">
+              <button type="button" id="open-guide" class="small-quiet" aria-haspopup="dialog">新手指引</button>
               <button
                 id="names"
                 class="small-quiet"
@@ -94,7 +95,7 @@
         </section>
         <aside class="desk panel" aria-labelledby="desk-heading">
           <div class="panel-head">
-            <h2 id="desk-heading">
+            <h2 id="desk-heading" tabindex="-1">
               <span class="section-icon" data-icon="desk"></span>市长办公桌
             </h2>
             <span class="desk-lamp" aria-hidden="true"></span>
@@ -158,6 +159,22 @@
         </section>
       </div>
     </main>
+    <dialog id="field-guide" aria-labelledby="guide-title">
+      <div class="dialog-head"><h2 id="guide-title">第一次进地堡</h2><button type="button" id="guide-skip" class="small-quiet">跳过指引</button></div>
+      <div class="guide-content">
+        <nav id="guide-stops" aria-label="指引章节"></nav>
+        <h3 id="guide-heading" tabindex="-1"></h3>
+        <p id="guide-intro"></p>
+        <div id="guide-map"><canvas aria-hidden="true"></canvas><div id="guide-places" role="group" aria-label="选择地点"></div></div>
+        <p id="guide-detail" aria-live="polite"></p>
+        <ol id="guide-actions" hidden>
+          <li><strong>先读来信。</strong> 看办公桌上的交接备忘。想问清一件事，写私信给当事人；要让大家都知道，就发通告。</li>
+          <li><strong>签一班，看谁到岗。</strong> 在「正式指令」作决定。点「一步」让时间往前走，点地图上的居民跟随他的行程。</li>
+          <li><strong>交班时核对。</strong> 点「到交班」，翻值班记录，对照早上的班表，看泵房和水渠最后由谁接钥匙。</li>
+        </ol>
+        <div class="guide-footer"><button type="button" id="guide-visit" class="small-quiet">去现场查看</button><button type="button" id="guide-next" class="secondary"></button></div>
+      </div>
+    </dialog>
     <dialog id="dialog">
       <div class="dialog-head">
         <h2 id="dialog-title"></h2>

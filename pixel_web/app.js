@@ -1,3 +1,4 @@
+import { installFieldGuide } from "./field-guide.js";
 import { mayorMail } from "./mail-search.js";
 import { appointment, eventKey, duePapers, appointmentResults } from "./reminders.js";
 import { lampBench, lampRack, publicLamps } from "./workshop.js";
@@ -79,6 +80,23 @@ dialog.addEventListener("click", (e) => {
   )
     dialog.close();
 });
+const guide = installFieldGuide(scene, {
+  pause: stop,
+  visit(floor, room) {
+    returnToPresent();
+    if (selected) unfollow();
+    scene.setFloor(floor, true);
+    scene.draw();
+    scene.inspectRoom(room);
+    scene.roomWatch.panel.scrollIntoView({block: "center"});
+    scene.roomWatch.closeButton.focus({preventScroll: true});
+  },
+  desk() {
+    const target = $("entry").hidden ? $("desk-heading") : $("entry-campaign");
+    target.scrollIntoView({block: "center"});
+    target.focus({preventScroll: true});
+  },
+});
 function showConnection(message) {
   conn.hidden = false;
   conn.replaceChildren(
@@ -95,6 +113,7 @@ async function connect() {
     conn.hidden = true;
     $("workspace").hidden = false;
     offerEntry();
+    if (!state.resumed && state.revision === 0 && !ended()) guide.offer();
   } catch {
     showConnection("无法读取地堡时钟。确认本机试玩服务已启动后重新连接。");
   }
@@ -502,6 +521,7 @@ function showRewind() {
 function controls() {
   if (!state) return;
   const over = ended() || (state.mode === "shift" && state.liveModel === false);
+  $("open-guide").disabled = pending;
   $("save").disabled = pending;
   $("rewind").hidden = state.mode !== "campaign" || !state.rewindDays;
   $("rewind").disabled = pending || !state.rewindDays?.length;
@@ -653,6 +673,7 @@ document.addEventListener("keydown", (e) => {
     e.code === "Space" &&
     !e.repeat &&
     !dialog.open &&
+    !$("field-guide").open &&
     !e.altKey &&
     !e.metaKey &&
     !e.ctrlKey &&

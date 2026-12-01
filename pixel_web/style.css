@@ -1676,3 +1676,24 @@ form button[type="submit"],
 #mail-search { margin: .4rem 1rem; }
 #mail-search summary { cursor: pointer; width: fit-content; }
 #mail-query { width: min(100%, 24rem); margin: .4rem 0; padding: .45rem; font: inherit; }
+
+#field-guide {
+  width: min(540px, calc(100% - 24px)); max-height: 92dvh; padding: 0;
+  color: var(--text); background: var(--panel); border: 1px solid #798069; border-radius: 5px;
+}
+#field-guide::backdrop { background: #0b100bba; }
+#field-guide h2 { font: 600 19px var(--serif); }
+.guide-content { padding: 12px 18px 16px; }
+#guide-stops { display: flex; margin-bottom: 12px; border-bottom: 1px solid var(--edge); }
+#guide-stops button { flex: 1; min-height: 36px; color: var(--muted); border-bottom: 2px solid transparent; }
+#guide-stops [aria-current] { color: var(--gold); border-color: var(--gold); }
+#guide-heading { font-size: 17px; }
+#guide-intro, #guide-detail, #guide-actions { line-height: 1.6; margin: .4rem 0; }
+#guide-map { position: relative; margin: 10px 0; }
+#guide-map canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+#guide-places button { position: absolute; transform: translate(-50%, -50%); min-height: 30px; padding: 2px 6px; font-size: 13px; color: var(--text); background: #21271f; border: 1px solid #beb99d; border-radius: 3px; }
+#guide-places [aria-pressed="true"] { color: #272719; background: #f1d28e; border-color: #fff2c8; }
+#guide-actions { padding-left: 1.6rem; }
+#guide-actions li { margin: .85rem 0; }
+.guide-footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: 12px; }
+#guide-next { margin-left: auto; }
