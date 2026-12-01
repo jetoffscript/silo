@@ -60,7 +60,7 @@ def register(game, invitation, poster, agenda):
 def visit_boards(game, boards):
     # All invitations made on the way to lunch are already in the participants'
     # notebooks. Only now can someone pin a new invitation to the board.
-    if game.day >= 10:
+    if game.day >= game.term_days:
         return
     groups = {}
     for name, person in game.people.items():

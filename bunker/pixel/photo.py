@@ -1,5 +1,7 @@
 """One evening's photograph hearing. Custody, eyesight, hearsay and testimony are distinct."""
+from bunker.pixel import delegation
 from bunker.pixel import photo_after as aftermath
+from bunker.pixel.photo_accounts import testimony
 from bunker.simulation.world import ROSTER
 from bunker.pixel.society import ON_DUTY
 from bunker.pixel.whereabouts import stamp
@@ -52,8 +54,16 @@ def open_case(g):
 
 def orders(g):
     c = g.data["photo"]
-    if g.data["outcome"] or c.get("filing"):
+    if g.data["outcome"]:
         return []
+    if c.get("filing"):
+        sent = c.get("sentCopies", {})
+        return [
+            dict(id="photo/send/" + e["id"], label="寄回执副本给" + e["from"])
+            for e in g.data["log"]
+            if e.get("photo") == "enquiry" and e["to"] == MAYOR
+            and aftermath.asks_for_record(g, e) and e["from"] not in sent
+        ]
     if g.hour == 8:
         return [
             dict(id="photo/" + k, label="安排在" + v)
@@ -73,7 +83,7 @@ def brief(g):
     if g.data["outcome"]:
         return g.data["outcome"]["text"]
     if c.get("filing"):
-        return ("回执已在三层张贴。" if c["filing"]=="post" else "回执留在市长私档。") + "可以推进到次日收班，留意居民来信。"
+        return ("回执已在三层张贴。" if c["filing"]=="post" else "回执留在市长私档。") + "点「一步」等下一封来信，或直接到交班。"
     if g.hour == 18:
         return c["receipt"] + "　请选择公开回执或私下存档。"
     if not c["venue"]:
@@ -88,6 +98,15 @@ def order(g, key):
     if key not in [row["id"] for row in orders(g)]:
         raise ValueError("这一项现在不能签。")
     choice = key.split("/")[1]
+    if choice == "send":
+        request = g.data["log"][int(key.split("/")[-1][1:]) - 1]
+        recipient = request["from"]
+        letter = g._letter(MAYOR, recipient, "随信寄来昨晚核对回执的副本。附页：" + c["receipt"],
+                           "photo_attachment", replyTo=request["id"], because=c["paper"],
+                           photo="attachment", account=c["receipt"], signers=list(c["signed"]))
+        c.setdefault("sentCopies", {})[recipient] = letter["id"]
+        c.setdefault("unreadCopies", []).append(letter["id"])
+        return
     if choice in VENUES:
         c["venue"] = choice
         g._post(MAYOR, "今晚旧照片核对桌设在" + VENUES[choice] + "。", "order")
@@ -244,6 +263,7 @@ def advance(g, target, boards):
         g.data["hour"], c["minuteOfHour"] = divmod(minute, 60)
         if not minute:
             g.data["day"] += 1
+        delegation.deliver_due(g, delegation.when(g.day, minute))
         if not 8 * 60 <= minute <= 18 * 60:
             continue
         for p in g.people.values():
@@ -263,34 +283,3 @@ def advance(g, target, boards):
             return
         if (target == "step" and any(visible_to_mayor(e) for e in g.data["log"][offset:])) or (target == "day" and dawn):
             return
-
-
-def testimony(g, n, text):
-    if any(word in text for word in ('回执','公示','公告','谁告诉','听谁')) and g.day==2:
-        for tag in ('receipt_read','photo_peer_answer','receipt_relay'):
-            for note in reversed(g.people[n]['memory']):
-                if note['tag']==tag:
-                    e=g.data['log'][int(note['source'][1:])-1]
-                    if tag=='receipt_read':
-                        return '我在'+e['place']+'亲眼读过：'+e['account'], e['id']
-                    if e['to']==n:
-                        return e['from']+'对我说：“'+e['text']+'”',e['id']
-    if "照片" not in text and "合影" not in text and "原件" not in text:
-        return None
-    if any(w in text for w in ("谁告诉", "听谁", "听说", "谁说", "来源")):
-        for note in reversed(g.people[n]["memory"]):
-            if note["tag"] in ("photo_heard", "photo_talk"):
-                origin = g.data["log"][int(note["source"][1:]) - 1]
-                if origin["to"] == n:
-                    return origin["from"] + "告诉我：“" + origin["text"] + "”", origin["id"]
-    if any(word in text for word in ("认出", "核过", "签名", "背号")):
-        signed = g._recent(n, "photo_signature")
-        if signed:
-            return signed[-1]["text"], signed[-1]["source"]
-    for tag in ("photo_seen", "photo_copy", "photo_talk", "photo_heard"):
-        notes = g._recent(n, tag)
-        if notes:
-            note = notes[-1]
-            prefix = "我只收到过转述。" if tag == "photo_heard" else ""
-            return prefix + note["text"], note["source"]
-    return "我没见过原件，也没有收到关于照片的转述。", None

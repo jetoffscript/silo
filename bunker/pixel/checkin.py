@@ -2,7 +2,7 @@
 import json
 import re
 
-from bunker.agents.inference import action_text, split_priority
+from bunker.pixel.choice import selected_option
 from bunker.agents.memory import shorten
 from bunker.pixel.pursuits import aim
 from bunker.pixel.society import ON_DUTY, requested_day
@@ -58,7 +58,7 @@ def reply(game, name, text, chain):
             messages = [dict(role='system',content='市长私下同你闲聊。选择一件自己愿意提起的亲身经历，也可以不谈。只选一个原选项。'),
                         dict(role='user',content=json.dumps(packet,ensure_ascii=False))]
             raw = game.decider(messages, game._roll(name, '闲聊'+text))
-            selected = action_text(split_priority(raw)[0]) if isinstance(raw,str) else None
+            selected = selected_option(raw, [*choices, DECLINE])
             if selected in choices or selected == DECLINE:
                 pick = selected
                 selection = game.model_label + '选择'

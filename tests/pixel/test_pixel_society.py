@@ -139,7 +139,7 @@ class SocietyTests(unittest.TestCase):
         res = game.data['resolution']
         self.assertEqual(res['roster']['中层水渠'], '林禾')
         pumps, canal = game.data['handovers'][-2:]
-        self.assertEqual((pumps['owner'], canal['owner'], canal['who']), ('联席班', '市政', '晚班领班'))
+        self.assertEqual((pumps['owner'], canal['owner'], canal['who']), ('反叛者', '市政', '晚班领班'))
         letters = [
             (e['from'], e['to'], e['text'])
             for e in game.data['log']

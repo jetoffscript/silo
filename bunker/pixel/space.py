@@ -174,3 +174,34 @@ def arrive(name, place, occupied, version=MAP_VERSION):
             visited.add((nx, ny))
             queue.append((nx, ny, distance+1))
     return anchor
+
+
+def route_beside(start, neighbor, occupied, version=MAP_VERSION):
+    """Shortest unoccupied walk to an orthogonal neighbor on the same floor."""
+    level = start['floor']
+    if level != neighbor['floor']:
+        return None
+    origin = start['x'], start['y']
+    goal = neighbor['x'], neighbor['y']
+    busy = {(p['x'], p['y']) for p in occupied if p['floor']==level} | {goal}
+    grid = floor_tiles(level, version)
+    fixtures = obstacles(level, version)
+    previous = {origin: None}
+    queue = deque([origin])
+    while queue:
+        cell = queue.popleft()
+        x, y = cell
+        if cell not in busy and abs(x-goal[0]) + abs(y-goal[1]) == 1:
+            path = []
+            while cell is not None:
+                path.append(point((level, *cell)))
+                cell = previous[cell]
+            return list(reversed(path))
+        for nxt in ((x+1,y), (x-1,y), (x,y+1), (x,y-1)):
+            nx, ny = nxt
+            if (nxt in previous or nxt in busy or nxt in fixtures or
+                    not (0<=nx<WIDTH and 0<=ny<HEIGHT) or grid[ny][nx]=='#'):
+                continue
+            previous[nxt] = cell
+            queue.append(nxt)
+    return None

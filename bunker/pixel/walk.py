@@ -199,7 +199,7 @@ def missed_check(game, name, plan, reason):
     retry = False
     if plan.get('deferred'):
         choice = '已经改过一晚，我把这条记作未核，等新的消息。'
-    elif next_day >= 10 or next_day - evidence['day'] > 2:
+    elif next_day >= game.term_days or next_day - evidence['day'] > 2:
         choice = '等到下次收工，这条旧消息已经不适合再按原约追下去。'
     elif person['energy'] < 40 or person['debt'] > 1:
         choice = '我得先把欠下的工时和休息补回来，这趟不再另约。'

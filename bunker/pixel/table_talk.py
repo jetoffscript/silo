@@ -1,7 +1,7 @@
 """People can compare only the records they personally brought to an open table."""
 import json
 
-from bunker.agents.inference import action_text, split_priority
+from bunker.pixel.choice import selected_option
 from bunker.agents.memory import shorten, terms
 from bunker.simulation.world import ROSTER
 
@@ -63,7 +63,7 @@ def select_account(game, speaker, agenda, choices, sheet, previous):
         ]
         try:
             raw = game.decider(messages, game._roll(speaker, sheet['id'] + '桌边开口'))
-            action = action_text(split_priority(raw)[0]) if isinstance(raw, str) else ''
+            action = selected_option(raw, options)
             if action in options:
                 selected, backend = action, game.model_label + '决策'
             else:

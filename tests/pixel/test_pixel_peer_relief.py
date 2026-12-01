@@ -49,7 +49,8 @@ class PeerRelief(unittest.TestCase):
         self.assertEqual(person['debt'],owed-1)
 
     def test_a_personal_dinner_promise_can_outweigh_a_complete_request(self):
-        g=start(2,'mixed',(4,9))
+        # The handoff must conflict with an actual dinner, not a different appointment.
+        g=start(17,'mixed',(4,9))
         while (g.day,g.hour)<(4,18):
             g._step()
         r=next(r for r in g.data['relief'] if r['requester']=='林禾' and r['due']==4)
@@ -57,6 +58,7 @@ class PeerRelief(unittest.TestCase):
         refusal=next(e for e in g.data['log'] if e.get('because')==r['peerDate'])
         self.assertEqual(refusal['to'],'林禾')
         self.assertIn('周梨',refusal['text'])
+        self.assertIn('晚饭',refusal['text'])
         self.assertNotIn('reply',r)
 
     def test_older_saves_do_not_gain_retroactive_private_letters(self):
@@ -70,8 +72,7 @@ class PeerRelief(unittest.TestCase):
         self.assertEqual(r['status'],'unclear')
 
     def test_late_private_note_does_not_book_the_silent_recipient(self):
-        g=start(6,'mixed',(2,14))
-        g._step()
+        g=start(6,'mixed',(2,16))
         r=next(r for r in g.data['relief'] if r['requester']=='林禾' and r['due']==2)
         note=r['peerDate']
         while (g.day,g.hour)<(3,8):

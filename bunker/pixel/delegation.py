@@ -38,13 +38,13 @@ def when(day, minutes):
     return (day - 1) * 1440 + minutes
 
 
-def deadlines(day, hour):
+def deadlines(day, hour, term_days=10):
     choices = [('今天中午前', '在今天中午前', day, 12),
                ('今天交班前', '在今天晚班交接前', day, 18),
                ('明天中午前', '在明天中午前', day + 1, 12)]
     return [dict(label=title, prefix=prefix, due=when(target_day, target_hour * 60))
             for title, prefix, target_day, target_hour in choices
-            if target_day <= 10 and (day, hour) < (target_day, target_hour)]
+            if target_day <= term_days and (day, hour) < (target_day, target_hour)]
 
 
 def stamp(moment):
@@ -194,7 +194,7 @@ def unclear_contact(text):
 
 def slots(game, sender, deadline, not_before=None):
     p = game.people[sender]
-    now = when(game.day, game.hour * 60)
+    now = when(game.day, game.minute)
     if p['shift'] in ON_DUTY and game.hour >= 18:
         first = when(game.day + 1, 8 * 60 + 5)
     else:
@@ -203,7 +203,7 @@ def slots(game, sender, deadline, not_before=None):
     if not_before is not None and first < not_before:
         first = not_before + 10
     proposed = {EARLY:first, LATER:first + 40}
-    end = when(10, 18 * 60)
+    end = when(2 if "photo" in game.data else game.term_days, 18 * 60)
     return {k:t for k,t in proposed.items() if t <= end and (deadline is None or t < deadline)}
 
 

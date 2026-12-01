@@ -19,6 +19,20 @@ def _personal_offer(game, name):
     return None
 
 
+def _mayoral_history(game, person):
+    for note in reversed(person['memory']):
+        if note['tag'] not in ('kept_word', 'broken'):
+            continue
+        event = game.data['log'][int(note['source'][1:]) - 1]
+        if '市长' in (event['from'], event['to']):
+            return note
+        if event.get('keepsakeAction') == 'read':
+            posting = game.data['log'][int(event['because'][1:]) - 1]
+            if posting['from'] == '市长':
+                return note
+    return None
+
+
 def renew(game, name):
     person = game.people[name]
     if game.data['mapVersion'] < 3 or person['debt'] < 2:
@@ -26,7 +40,7 @@ def renew(game, name):
     offer = _personal_offer(game,name)
     if not offer:
         return True
-    history = next((m for m in reversed(person['memory']) if m['tag'] in ('kept_word','broken')),None)
+    history = _mayoral_history(game, person)
     trust = person['trust'].get('市长',50)
     price = person['debt'] * 5 + person['grievance'] * 2
     # A written promise buys less time for somebody who has repeatedly been left on shift.
@@ -56,7 +70,7 @@ def renew(game, name):
             except Exception:
                 backend='本地规则（模型未能应答）'
     if not reason and history:
-        reason = '之前的一次承诺，我自己等到了交班结果。'
+        reason = history['text']
     item = '补休' if offer['kind']=='rest' else '归还原岗'
     note = game._event('decision', name, '',
                        f'我还有{person["debt"]}班轮休没拿。市长写给我的{item}要到今晚才验。{reason}我选了“{decision}”。',

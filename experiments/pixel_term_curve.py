@@ -13,8 +13,8 @@ from bunker.pixel.space import MAP_VERSION
 POLICIES = ('observe', 'honor', 'extend', 'intervene', 'rotate')
 
 
-def play(seed, opening, policy, version):
-    g = Campaign(seed, opening=opening, map_version=version)
+def play(seed, opening, policy, version, profiles="classic"):
+    g = Campaign(seed, opening=opening, map_version=version, profiles=profiles)
     first = {}
     days = []
     recent = []
@@ -57,7 +57,7 @@ def play(seed, opening, policy, version):
                              hands={x['station']:x['owner'] for x in d['handovers'] if x['day']==g.day},
                              orders=recent))
             recent=[]
-    return dict(seed=seed,opening=opening,policy=policy,version=version,first=first,
+    return dict(seed=seed,opening=opening,policy=policy,version=version,profiles=profiles,first=first,
                 won=g.data['outcome']['won'],days=days)
 
 
@@ -66,13 +66,14 @@ def main():
     parser.add_argument('output',type=Path)
     parser.add_argument('--seeds',type=int,default=32)
     parser.add_argument('--map-version',type=int,default=MAP_VERSION)
+    parser.add_argument('--profiles', choices=('classic','varied'), default='classic')
     args=parser.parse_args()
     with args.output.open('x',encoding='utf-8',buffering=1) as out:
         for opening in ('routine','rupture'):
             for policy in POLICIES:
                 result=Counter()
                 for seed in range(args.seeds):
-                    row=play(seed,opening,policy,args.map_version)
+                    row=play(seed,opening,policy,args.map_version,args.profiles)
                     print(json.dumps(row,ensure_ascii=False,separators=(',',':')),file=out)
                     result['survived' if row['won'] else 'lost_D'+str(row['days'][-1]['day'])]+=1
                 print(opening,policy,dict(result),flush=True)

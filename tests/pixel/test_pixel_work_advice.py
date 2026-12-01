@@ -60,3 +60,80 @@ class AdviceAtWork(unittest.TestCase):
         reply = ask(g,'苏牧','你听说有人打算不去接下一班了吗？谁是这么对你说的？')
         self.assertNotIn('画',reply['text'])
         self.assertNotIn('because',reply)
+
+
+class IntakeMail(unittest.TestCase):
+    def test_foreman_explains_only_the_actual_forwarded_intake(self):
+        g = Campaign(28, opening='seed', profiles='varied', map_version=3)
+        g.act(dict(type='advance', target='day'))
+        saved = g.dump()
+        original = next(e for e in g.snapshot()['inbox'] if e['day']==2 and e.get('intakeSlip'))
+        for question in ('为什么今天先查泵房压力表？','昨天下午的水尺是几格，谁告诉你的？'):
+            play = Campaign.restore(saved)
+            play.act(dict(type='letter', to=original['from'], replyTo=original['id'], text=question))
+            state = play.act(dict(type='advance',target='step'))
+            answer = state['inbox'][-1]
+            self.assertEqual(answer.get('because'), original['intakeSlip'])
+            self.assertIn('登记台',answer['text'])
+            self.assertIn('0格',answer['text'])
+            self.assertNotIn('我在渠边',answer['text'])
+        outsider = ask(Campaign.restore(saved),'柏宁','昨天水尺是多少格？')
+        self.assertNotEqual(outsider.get('because'), original['intakeSlip'])
+        self.assertNotIn('登记台',outsider['text'])
+
+    def test_routine_intake_knows_its_own_order_but_has_no_expedite_notice(self):
+        game = Campaign(3, opening="seed", profiles="varied", map_version=3)
+        state = game.act(dict(type="advance", target="day"))
+        letter = next(e for e in state["inbox"] if e["day"]==2 and e.get("facilityRecord",{}).get("kind")=="opening")
+        self.assertNotIn("intakeSlip", letter)
+        game.act(dict(type="letter", to=letter["from"], replyTo=letter["id"], text="为什么这么排工？"))
+        reply = game.act(dict(type="advance",target="step"))["inbox"][-1]
+        self.assertEqual(reply.get("because"), letter["id"])
+        self.assertIn("滴灌头", reply["text"])
+        self.assertNotIn("登记台转", reply["text"])
+
+
+class PersonalRepairMail(unittest.TestCase):
+    def test_worker_reads_their_own_signature_without_claiming_the_whole_crew(self):
+        g = Campaign(4, opening='seed', profiles='varied', map_version=3)
+        g.act(dict(type='advance', target='step'))
+        report = next(e for e in g.snapshot()['inbox'] if e.get('repairSigner'))
+        signer = report['repairSigner']
+        source = report['because']
+        signed_count = sum(row['count'] for row in report['repairs'])
+        saved = g.dump()
+        reply = ask(Campaign.restore(saved), signer, '你实际签了几件？')
+        self.assertEqual(reply.get('because'), source)
+        self.assertIn(f'签了{signed_count}件', reply['text'])
+        other = ask(Campaign.restore(saved), '柏宁', '你今天实际签了几件？')
+        self.assertNotEqual(other.get('because'), source)
+        self.assertNotIn(signer, other['text'])
+        self.assertIn('没有我署名', other['text'])
+
+    def test_worker_can_account_for_a_lamp_repair_without_claiming_the_bench_signature(self):
+        from bunker.pixel.equipment import inspect_with_lamp, store_finished_lamp
+
+        g = Campaign(3, opening='seed', profiles='varied', map_version=3)
+        repair = g._action('卢青', '试亮共同修好的手灯。', 'repair')
+        store_finished_lamp(g, ('卢青','雪莉'), repair)
+        self.assertEqual(inspect_with_lamp(g, '夜间照明线', '秦雨', 1), 1)
+        receipt = g.snapshot()['inbox'][-1]
+        saved = g.dump()
+        for cmd in ('你实际签了几件？', '你亲自销了几张工单？'):
+            play = Campaign.restore(saved)
+            play.act(dict(type='letter', to='秦雨', replyTo=receipt['id'], text=cmd))
+            reply = play.act(dict(type='advance',target='step'))['inbox'][-1]
+            self.assertEqual(reply.get('because'), receipt['because'])
+            self.assertIn('复测',reply['text'])
+            self.assertIn('1件',reply['text'])
+            self.assertIn('没有我署名',reply['text'])
+
+    def test_pupil_counts_her_actual_pump_signature(self):
+        g = Campaign(18, opening='routine', map_version=3)
+        while (g.day, g.hour) < (2,14):
+            g._step()
+        receipt = next(e for e in g.data['log'] if e.get('trainingAction') == 'verified')
+        reply = ask(g, receipt['from'], '你今天实际签了几件？')
+        self.assertEqual(reply.get('because'), receipt['id'])
+        self.assertIn('泵房', reply['text'])
+        self.assertIn(receipt['trainingJob'], reply['text'])

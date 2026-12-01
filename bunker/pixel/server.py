@@ -164,9 +164,9 @@ class Session:
         return world
 
     def attach_residents(self, world):
-        world.responder = self.model.private_reply if self.live_model else None
+        world.responder = self.model.private_reply if self.live_model and world.starting_opening != "tutorial" else None
         selector = 'menu_choice' if world.data['mapVersion'] >= 3 else 'delegation_choice'
-        world.decider = getattr(self.model, selector, None)
+        world.decider = None if world.starting_opening == "tutorial" else getattr(self.model, selector, None)
         world.model_label = self.model_label
         world.on_civic_meeting = self.remember_meeting
         world.on_morning = self.remember_morning
@@ -206,7 +206,7 @@ class Session:
                 raise ValueError('请输入 1 至 2000 字。')
             if kind=='letter' and cmd.get('to') not in ROSTER:
                 raise ValueError('请选择一位居民。')
-        if kind=='advance' and cmd.get('target') not in ('shift','day','step'):
+        if kind=='advance' and cmd.get('target') not in ('shift','day','step','incident'):
             raise ValueError('请选择推进目标。')
         before = self.dump()
         if isinstance(self.world,Shift):
@@ -235,8 +235,8 @@ class Session:
         elif kind == 'retry' and isinstance(self.world, Campaign):
             self.crossroad = None
             last = self.world.data
-            opening = 'photo' if 'photo' in last else 'oldworks' if 'machineWear' in last else 'rupture' if last['damage'] is not None else 'routine'
-            self.world = self.attach_residents(Campaign(last['seed'], opening=opening, map_version=last['mapVersion']))
+            opening = self.world.starting_opening
+            self.world = self.attach_residents(Campaign(last['seed'], opening=opening, map_version=last['mapVersion'], profiles=last.get('profiles', 'classic')))
             self.remember_morning(self.world)
         elif kind=='new':
             seed=cmd.get('seed')
@@ -245,8 +245,8 @@ class Session:
             if type(seed)!=int or not 0<=seed<2**32:
                 raise ValueError('种子须为 0 至 4294967295 的整数。')
             if cmd.get('mode')=='campaign':
-                self.world = self.attach_residents(Campaign(seed, opening=cmd.get('opening', 'seed'), map_version=MAP_VERSION))
-                if cmd.get('opening') == 'photo':
+                self.world = self.attach_residents(Campaign(seed, opening=cmd.get('opening'), map_version=MAP_VERSION, profiles=cmd.get('profiles', 'classic')))
+                if cmd.get('opening') == 'photo' or cmd.get('profiles') == 'varied':
                     self.perspective = 'mayor'
             elif cmd.get('mode')=='shift':
                 if not self.live_model:
@@ -268,7 +268,10 @@ class Session:
             if not self.live_model and isinstance(self.world, Shift):
                 raise ValueError('这份首班存档使用本机模型。可查阅原记录，或新开十天任期。')
             try:
-                snapshot = self.world.act(cmd)
+                if isinstance(self.world, Campaign):
+                    snapshot = self.world.act(cmd, perspective=self.perspective)
+                else:
+                    snapshot = self.world.act(cmd)
                 if isinstance(self.world,Campaign) and kind in ('order','prioritize') and (
                         not self.crossroad or self.crossroad['kind'] == 'order'):
                     prev = before['world']

@@ -1,9 +1,14 @@
 // An intention or private letter never creates an encounter pose. Both people
 // must still occupy neighbouring cells at the recorded place and clock.
+export function displayedKeepsake(e) {
+  return e?.kind === "talk" && ["ticket", "ruler", "wrapper"].includes(e.keepsake)
+    && ["show", "inspect"].includes(e.keepsakeAction) ? e.keepsake : "";
+}
+
 export function visiblePairs(events, people, day, time) {
   const residents = new Map(people.map((p) => [p.name, p])),
     poses = new Map();
-  function pair(a, b, place, receipt, item) {
+  function pair(a, b, place, receipt, item, inspect = false) {
     const first = residents.get(a),
       second = residents.get(b);
     if (
@@ -56,7 +61,7 @@ export function visiblePairs(events, people, day, time) {
     poses.set(b, {
       facing: opposite[facing],
       partner: a,
-      gesture: receipt ? "receive" : "listen",
+      gesture: inspect ? "examine" : receipt ? "receive" : "listen",
       item,
       receipt,
     });
@@ -64,7 +69,8 @@ export function visiblePairs(events, people, day, time) {
   for (const e of events) {
     if (e.day !== day || e.time !== time || !e.place || e.duringWalk) continue;
     if (e.kind === "talk") {
-      pair(e.from, e.to, e.place, false);
+      const item = displayedKeepsake(e);
+      pair(e.from, e.to, e.place, Boolean(item), item || undefined, Boolean(item) && e.keepsakeAction === "inspect");
       continue;
     }
     const exchange =
@@ -78,7 +84,24 @@ export function visiblePairs(events, people, day, time) {
 export function drawReceivedItem(g, x, y, name) {
   // Unrecognised objects keep the handover pose and retain their exact wording
   // in the record. Each icon below depicts an item explicitly named on a receipt.
-  if (/豆荚/.test(name)) {
+  if (name === "ticket") {
+    g.shade(x - 5, y - 3, 10, 6, "#564634", "#ceb48b", "#ead7b0");
+    g.r(x - 3, y - 1, 2, 2, "#806653");
+    g.r(x, y - 1, 3, 1, "#795f48");
+    g.r(x + 3, y + 1, 2, 2, "#514a40");
+  } else if (name === "ruler") {
+    g.line(x - 5, y + 2, x, y - 3, "#6b5033", 2);
+    g.line(x, y - 3, x + 5, y + 1, "#b08c52", 2);
+    g.line(x - 5, y + 1, x, y - 4, "#d5b36e");
+    g.r(x, y - 3, 2, 2, "#ece1b1");
+    g.r(x + 3, y, 1, 1, "#604c35");
+  } else if (name === "wrapper") {
+    g.r(x - 4, y - 3, 8, 6, "#577987");
+    g.r(x - 3, y - 3, 6, 1, "#9fbab9");
+    g.line(x - 3, y - 1, x - 1, y + 1, "#e6e2bd");
+    g.line(x - 1, y + 1, x + 2, y - 2, "#cbd7c9");
+    g.r(x + 2, y + 1, 2, 2, "#bdab81");
+  } else if (/豆荚/.test(name)) {
     g.line(x - 3, y + 2, x + 2, y - 1, "#a3ad62", 2);
     g.r(x - 1, y, 1, 1, "#d1cf82");
     g.r(x + 2, y - 2, 2, 1, "#818850");

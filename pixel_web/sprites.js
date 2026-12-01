@@ -117,7 +117,7 @@ export function personSprite(
   if (facing === "west") c.scale(-1, 1);
   const walking = pose === 1 || pose === 2 || pose === 4 || pose === 5;
   const body = -13 - style.height - (pose >= 4 ? 1 : 0),
-    head = body - 9 + (gesture === "check" || gesture === "sign" ? 2 : 0),
+    head = body - 9 + (["check", "sign", "examine"].includes(gesture) ? 2 : 0),
     ink = "#242b24",
     pants = tint(shirt, 0.7),
     shoe = "#373a2f",
@@ -276,6 +276,11 @@ export function personSprite(
       r(5, wrist + 2, 4, 1, skin);
       r(8, wrist - 1, 1, 2, skin);
     }
+  } else if (gesture === "examine") {
+    r(4, body + 3, 3, 3, coat);
+    r(6, body + 3, 3, 2, skin);
+    r(3, body + 7, 5, 2, coat);
+    r(7, body + 6, 3, 2, skin);
   } else if (gesture === "speak") {
     r(4, body + 2, 3, 3, coat);
     r(6, body + 1, 2, 3, skin);

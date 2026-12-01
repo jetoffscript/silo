@@ -1,5 +1,8 @@
 import { installFieldGuide } from "./field-guide.js";
+import { mayorLesson } from "./tutorial.js?v=modal";
+import { notebookStops } from "./notebook.js";
 import { mayorMail } from "./mail-search.js";
+import { currentDeskLetters, deskLetter, pendingKeepsakes, deskContacts, namedContacts, letterOpenings, replyRequest } from "./desk-mail.js";
 import { appointment, eventKey, duePapers, appointmentResults } from "./reminders.js";
 import { lampBench, lampRack, publicLamps } from "./workshop.js";
 import { boardPapers } from "./bulletin.js";
@@ -24,6 +27,7 @@ function button(text, cls, handler, symbol) {
 }
 for (const n of document.querySelectorAll("[data-icon]"))
   n.append(icon(n.dataset.icon));
+const lesson = mayorLesson();
 const scene = new SiloMap($("map"), $("residents"), $("floor-tags"), follow);
 const encounters=new EncounterView(document.querySelector(".map-scroll"),document.querySelector(".floor-controls"),returnToPresent);
 let encounterTrigger=null;
@@ -108,7 +112,6 @@ async function connect() {
     conn.hidden = true;
     $("workspace").hidden = false;
     offerEntry();
-    if (!state.resumed && state.revision === 0 && !ended()) guide.offer();
   } catch {
     showConnection("无法读取地堡时钟。确认本机试玩服务已启动后重新连接。");
   }
@@ -140,32 +143,70 @@ function reminderButton(paper) {
 let entryChecked=false;
 function dismissEntry(){
   $("entry").hidden=true;
-  $("workspace").classList.remove("choosing-entry");
-  // This marks the choice only. The saved and currently running worlds stay on the server.
-  try{sessionStorage.setItem("silo-entry-seen","1")}catch{}
+  document.body.classList.remove("at-title");
 }
-function offerEntry(){
-  if(entryChecked)return;
+// Opening the page always offers the two game modes. Returning to the current
+// world only closes this panel and never issues a simulation command.
+function offerEntry(force=false){
+  if(entryChecked && !force)return;
   entryChecked=true;
-  if(state.resumed||state.revision!==0||ended())return;
-  try{if(sessionStorage.getItem("silo-entry-seen"))return}catch{}
+  stop();
   $("entry-load").hidden=!state.canLoad;
+  $("entry-scenes").hidden=!force;
+  $("entry-skip").hidden=!(force || state.resumed || sessionStorage.getItem("entered-term"));
+
   $("entry-shift").hidden=!state.liveModel;
   $("entry").hidden=false;
-  $("workspace").classList.add("choosing-entry");
+  document.body.classList.add("at-title");
 }
 $("entry-skip").onclick=dismissEntry;
-$("entry-photo").onclick=()=>act({type:"new",mode:"campaign",opening:"photo",seed:2});
+$("entry-photo").onclick=()=>act({type:"new",mode:"campaign",opening:"photo",seed:2,profiles:"classic"});
+$("entry-photo-random").onclick=()=>act({type:"new",mode:"campaign",opening:"photo",profiles:"varied"});
 $("entry-shift").onclick=()=>state.mode==="shift" ? dismissEntry() : act({type:"new",mode:"shift",seed:2010});
-$("entry-campaign").onclick=()=>state.mode==="campaign" ? dismissEntry() : act({type:"new",mode:"campaign",opening:"routine"});
+$("entry-tutorial").onclick=()=>act({type:"new",mode:"campaign",opening:"tutorial",seed:18,profiles:"varied"});
+$("entry-campaign").onclick=()=>act({type:"new",mode:"campaign",opening:"formal",profiles:"varied"});
 $("entry-load").onclick=()=>act({type:"load"},{message:"已恢复上次存档。"});
 $("first-rollcall").onclick=()=>act({type:"advance",target:"step"});
-function showFirstMorning(){
-  const dawn=state.opening!=="photo"&&state.mode==="campaign"&&state.day===1&&state.minute===480&&!ended();
-  const note=dawn&&state.inbox.find(e=>e.kind==="letter"&&e.from==="林禾"&&e.to==="市长");
-  const quote=$("first-letter");quote.hidden=!note;
-  if(note){quote.replaceChildren(el("p","",note.text),el("footer","",note.from+"　"+note.time))}
-  $("first-rollcall").hidden=!dawn;
+function letterText(paper, className = "") {
+  const paragraph = el("p", className);
+  const contacts = state.mode === "campaign" && !ended() && paper.kind === "letter" && paper.to === "市长"
+    ? namedContacts(paper.text, state.people) : [];
+  let start = 0;
+  for (const contact of contacts) {
+    paragraph.append(paper.text.slice(start, contact.start));
+    const link = button(contact.name, "letter-contact", () => compose("letter", contact.name));
+    link.title = "写信给" + contact.name;
+    link.setAttribute("aria-label", link.title);
+    paragraph.append(link);
+    start = contact.start + contact.name.length;
+  }
+  paragraph.append(paper.text.slice(start));
+  return paragraph;
+}
+function drawDeskLetters() {
+  const campaign = state.mode === "campaign" && !ended();
+  const firstMorning = state.day === 1 && state.minute === 480;
+  const photoRequests = state.opening === "photo" && firstMorning;
+  const letters = campaign ? currentDeskLetters(state).filter(e => !photoRequests || e.photo !== "request") : [];
+  const quote = $("first-letter");
+  quote.replaceChildren();
+  quote.hidden = !letters.length;
+  $("first-rollcall").hidden = !(campaign && firstMorning && !photoRequests);
+  $("rollcall-label").textContent = state.startingOpening === "seed" ? "等来信或 09:00 点名" : "到 09:00 看点名";
+  if (!letters.length) return;
+  const note = deskLetter(letters);
+  const reply = button("回信", "paper-link", () => compose("letter", note.from, note));
+  reply.setAttribute("aria-label", "回复" + note.from + "的来信");
+  reply.dataset.busy = "";
+  const footer = el("footer");
+  footer.append(el("span", "", note.from + "　" + note.time), reply);
+  if (letters.length > 1) footer.append(button("本刻 " + letters.length + " 封", "paper-link", () => {
+    showDialog("第 " + state.day + " 天 " + state.time + " 的来信");
+    for (const paper of letters) {
+      body.append(objectRecord(paper), button("回复" + paper.from, "small-quiet", () => compose("letter", paper.from, paper)));
+    }
+  }));
+  quote.append(letterText(note), footer);
 }
 function reportError(message) {
   stop();
@@ -217,10 +258,18 @@ async function act(cmd, opts = {}) {
       savedAppointments.clear();
       persistAppointments();
     }
+    if (cmd.type === "advance") {
+      clearTimeout(toastTimer);
+      $("toast").classList.remove("visible");
+    }
     if (opts.close && dialog.open) dialog.close();
     apply(data, ["new", "load", "retry", "revisit", "rewind"].includes(cmd.type));
     if (opts.message) toast(opts.message);
     guide.committed(cmd);
+    lesson.update(state);
+    if (cmd.type === "new" && cmd.opening === "tutorial") lesson.begin(state);
+    else if (cmd.type === "order" && cmd.id === "one") lesson.did("signed");
+    else if (cmd.type === "advance") lesson.did({step:"roll",shift:"handoff",day:"morning"}[cmd.target]);
     ok = true;
   } catch (e) {
     reportError(
@@ -272,8 +321,8 @@ function apply(data, reset) {
   state = data;
   if (reset && old) guide.close();
   scene.roomWatch.clearReceipt();
-  if(encounters.event&&(reset||!data.events.some(e=>e.id===encounters.event.id&&e.duringWalk)))returnToPresent();
-  if(!$("entry").hidden && (data.revision>0||data.resumed))dismissEntry();
+  if(encounters.event&&(reset||!data.events.some(e=>e.id===encounters.event.id&&witnessed(e,data.map))))returnToPresent();
+  if(!$("entry").hidden && reset && old){ dismissEntry(); sessionStorage.setItem("entered-term","1"); }
   updatePerspective(state, (value) => act({type: "perspective", value}));
   if (reset) {
     stop();
@@ -287,7 +336,7 @@ function apply(data, reset) {
     $("mail-search").open = false;
   }
   $("people-count").textContent = `${state.people.length} 位居民`;
-  const modeTitle = state.opening === "photo" ? "旧照片" : state.mode === "shift" ? "接手排班" : "市长的十天";
+  const modeTitle = state.opening === "photo" ? "旧照片" : state.mode === "shift" ? "接手排班" : (state.termDays === 12 ? "十二天市长任期" : "市长任期");
   $("mode-title").textContent = modeTitle;
   document.title = "18 号地堡 · " + modeTitle;
   $("day").textContent = `第 ${state.day} 天`;
@@ -318,13 +367,14 @@ function apply(data, reset) {
   }
   const title = document.querySelector(".paper-title h3");
   title.textContent = state.shiftComplete
-    ? "点名报告"
+    ? "检修台到岗报告"
     : state.outcome
       ? "任期结算"
       : "交接备忘";
   scene.update(state.people, reset, state.map, state.day + "/" + state.time, Boolean(run && run.mode !== "play"));
   scene.setEnvironment(state.environment, state.board);
   scene.observe(state.events, state.day, state.time);
+  scene.roomWatch.observe(state.events, state.day, state.placeAliases);
   if (reading) {
     if (data.people.some((p) => p.name === reading.name)) {
       selected = reading.name;
@@ -345,7 +395,7 @@ function apply(data, reset) {
   }
   drawShortcuts();
   drawOrders();
-  showFirstMorning();
+  drawDeskLetters();
   drawFollow();
   drawRecords();
   finishStrip();
@@ -361,16 +411,19 @@ function apply(data, reset) {
 }
 function drawShortcuts() {
   const root = $("people-shortcuts");
-  if (root.children.length && root.dataset.mode === state.mode) return;
-  root.dataset.mode = state.mode;
+  const contacts = deskContacts(state);
+  const key = contacts.map(p => p.name).join("|");
+  if (root.dataset.contacts === key) return;
+  const focused = root.contains(document.activeElement) && document.activeElement.dataset.resident;
+  root.dataset.contacts = key;
   root.replaceChildren();
-  for (const p of [...state.people]
-    .filter((p) => p.role.includes("代表"))
-    .sort((a, b) => b.floor - a.floor)) {
+  for (const p of contacts) {
     const b = button("", "resident-card", () => follow(p.name));
+    b.dataset.resident = p.name;
     b.title = `跟随${p.name}，${p.role}`;
     b.append(portrait(p.name), el("strong", "", p.name));
     root.append(b);
+    if (p.name === focused) b.focus({preventScroll:true});
   }
 }
 $("more-people").onclick = () => $("roster").click();
@@ -388,6 +441,20 @@ function openProposal(proposal) {
   }
   body.append(actions);
 }
+function reviewKeepsake({paper, choices}) {
+  showDialog(paper.itemName || paper.from + "的署名记录");
+  body.append(objectRecord(paper));
+  const actions = el("div", "dialog-actions");
+  for (const choice of choices) {
+    const publish = choice.id.endsWith("/post");
+    const b = button(publish ? "本层张贴" : "封存记录", "secondary", () =>
+      act({type:"order", id:choice.id}, {close:true, message:publish ? "署名记录已张贴。" : "署名记录已存入私档。"}));
+    b.dataset.order = choice.id;
+    b.dataset.busy = "";
+    actions.append(b);
+  }
+  body.append(actions);
+}
 function drawOrders() {
   const root = $("orders");
   root.replaceChildren();
@@ -395,7 +462,19 @@ function drawOrders() {
     state.mode === "campaign"
       ? state.board.filter((e) => e.day === state.day && e.tag === "order")
       : [];
+  const priority = state.environment?.workPriority;
+  if (priority?.eligible?.length) {
+    const when = priority.forDay > state.day ? "明早" : "今早";
+    root.append(button("安排" + when + "检修次序", "order-choice", () => inspectStock("backlog", state.environment), "file"));
+  }
   const proposalChoices = new Set();
+  for (const entry of pendingKeepsakes(state)) {
+    for (const choice of entry.choices) proposalChoices.add(choice.id);
+    const label = "核阅" + (entry.paper.itemName || entry.paper.from + "的署名记录");
+    const review = button(label, "order-choice", () => reviewKeepsake(entry), "file");
+    review.dataset.keepsakeOffer = entry.paper.keepsake;
+    root.append(review);
+  }
   for (const proposal of state.proposals || []) {
     const actionable = (proposal.choices || []).filter((choice) => state.orders.some((order) => order.id === choice.id));
     if (!actionable.length) continue;
@@ -405,22 +484,22 @@ function drawOrders() {
   for (const order of state.orders) {
     if (proposalChoices.has(order.id)) continue;
     const isLoan = ["one", "extend", "cancel_loan"].includes(order.id);
-    const revising = signed.some((e) =>
-      isLoan === Boolean(e.loanMode || e.text.includes("借至第")),
-    );
+    const revising = state.opening === "photo"
+      ? signed.length > 0 && ["photo/canteen", "photo/archive"].includes(order.id)
+      : signed.some(e => isLoan === Boolean(e.loanMode || e.text.includes("借至第")));
     const b = button(
       (revising ? "更正为：" : "") + order.label,
       "order-choice",
       () =>
-        act({ type: "order", id: order.id }, { message: "正式指令已签发。" }),
+        act({ type: "order", id: order.id }, { message: order.id.startsWith("photo/send/") ? "回执副本已寄出。" : "正式指令已签发。" }),
     );
     b.dataset.order = order.id;
     b.append(glyph("chevron"));
     root.append(b);
   }
-  if (!state.orders.length) {
+  if (!root.children.length) {
     let text = state.mode === "shift" && state.liveModel === false
-      ? "本机模型未启用，可查阅本班记录，或新开十天任期。" : "当前没有待签指令。";
+      ? "本机模型未启用，可查阅本班记录，或新开市长任期。" : "当前没有待签指令。";
     if (state.mode === "campaign" && state.minute >= 18 * 60)
       text = "本日交班已结算。可查阅值班记录，或推进至次日。";
     if (state.mode === "shift" && state.nextShift && !ended()) {
@@ -536,7 +615,10 @@ function controls() {
     "#orders button,button[data-busy],#dialog-body button[type=submit]",
   ))
     b.disabled = pending || (b.hasAttribute("data-world") && over);
-  $("step").title = state.opening === "photo" ? "推进到下一件市长能看见的事" : "推进一步";
+  $("step").title = state.opening === "photo" ? "推进到下一件市长能看见的事"
+    : state.mode === "campaign" ? "推进到下一件可见事件或值班节点" : "推进一个时段";
+  $("fast-incident").hidden = !["formal","tutorial"].includes(state.startingOpening);
+  $("fast-incident").disabled = pending || over;
   $("fast-day").hidden = state.mode === "shift" || state.opening === "photo";
   $("play").disabled = over || (!run && $("step").disabled);
   $("play").setAttribute("aria-label", run ? "暂停" : "运行");
@@ -585,6 +667,7 @@ function start(mode) {
   async function tick() {
     if (run !== token) return;
     const prev = stamp(state);
+    const previousMail = mode === "play" ? new Set(state.inbox.map(e => e.id)) : null;
     const previousBulletins = new Set(state.board.map((item) => item.id));
     const previousChoices = new Set((state.proposals || []).flatMap((p) => p.choices?.length ? [p.source] : []));
     if (!(await act({ type: "advance", target: "step" }, { continuous: true })))
@@ -607,6 +690,13 @@ function start(mode) {
       stop();
       chooseTab("inbox");
       toast(incoming.from + "有一份提案等你答复。也可以继续推进。");
+      return;
+    }
+    const request = previousMail && replyRequest(state, previousMail);
+    if (request && !ended()) {
+      stop();
+      chooseTab("inbox");
+      toast(request.from + "写来一封信。已暂停。");
       return;
     }
     if (run !== token) return;
@@ -659,13 +749,15 @@ $("play").addEventListener("click", () => (run ? stop() : start("play")));
 $("step").addEventListener("click", () =>
   act({ type: "advance", target: "step" }),
 );
-$("fast").addEventListener("click", () => start("shift"));
-$("fast-day").addEventListener("click", () => start("day"));
+$("fast").addEventListener("click", () => lesson.active ? act({type:"advance",target:"shift"}) : start("shift"));
+$("fast-incident").onclick=()=>act({type:"advance",target:"incident"});
+$("fast-day").addEventListener("click", () => lesson.active ? act({type:"advance",target:"day"}) : start("day"));
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stop();
 });
 window.addEventListener("pagehide", stop);
 document.addEventListener("keydown", (e) => {
+  if(lesson.active || document.body.classList.contains("at-title"))return;
   if (
     e.code === "Space" &&
     !e.repeat &&
@@ -697,6 +789,7 @@ function follow(name) {
   drawFollow();
   drawRecords();
   if (dialog.open) dialog.close();
+  if(name==="林禾") lesson.did("resident");
 }
 function unfollow() {
   selected = "";
@@ -748,8 +841,8 @@ async function openNotebook(name) {
       const entries = el("div", "book-entries");
       const show = () => {
         entries.replaceChildren();
-        for (const stop of book.stops.filter(s => s.day === Number(picker.value)).reverse()) {
-          entries.append(el("p", "", String(stop.hour).padStart(2, "0") + ":00　" + stop.place + " · " + stop.activity));
+        for (const stop of notebookStops(book.stops, Number(picker.value))) {
+          entries.append(el("p", "", stop.time + "　" + stop.place + " · " + stop.activity));
         }
       };
       picker.onchange = show;
@@ -844,6 +937,7 @@ function chooseTab(value) {
   recordDay = 0;
   limit = 5;
   drawRecords();
+  lesson.did(value);
 }
 $("record-day").onchange = () => {
   recordDay = Number($("record-day").value);
@@ -957,6 +1051,7 @@ function drawRecords() {
   }
   const sources = new Map(state.events.map((e) => [e.id, e]));
   for (const id of opened.keys()) limit = Math.max(limit, newest.findIndex((e) => String(e.id) === id) + 1);
+  const objectOffers = new Map(pendingKeepsakes(state).map(entry => [entry.paper.id, entry]));
   for (const e of newest.slice(0, limit)) {
     const row = el("article", "log-row");
     row.dataset.record = String(e.id);
@@ -984,20 +1079,22 @@ function drawRecords() {
     }
     party.append(where);
     content.append(party);
-    content.append(el("p", "log-text", e.text));
+    content.append(letterText(e, "log-text"));
     if (e.gathering) {
       content.append(el("p", "proposal-result", `已留桌 · 第${e.gathering.day}天 19:00　${e.gathering.place}`));
     }
     const reminder = reminderButton(e);
     if (reminder) content.append(reminder);
     showSource(content, e, sources);
+    const entry = objectOffers.get(e.id);
+    if (entry) content.append(button("核阅署名记录", "small-quiet", () => reviewKeepsake(entry)));
     const proposal = state.proposals?.find((item) => item.source === e.id);
     if (proposal?.choices?.some((choice) => state.orders.some((order) => order.id === choice.id))) {
       content.append(button("签批提案", "small-quiet", () => openProposal(proposal)));
     }
     if (state.mode === "campaign" && !ended() && e.kind === "letter" && e.to === "市长" &&
         state.people.some((p) => p.name === e.from)) {
-      const reply = button(proposal?.choices?.length ? "另写私信" : "回信", "small-quiet", () => compose("letter", e.from, e), "mail");
+      const reply = button(entry || proposal?.choices?.length ? "另写私信" : "回信", "small-quiet", () => compose("letter", e.from, e), "mail");
       reply.dataset.reply = String(e.id);
       reply.setAttribute("data-busy", "");
       content.append(reply);
@@ -1015,8 +1112,11 @@ function drawRecords() {
       if (status) content.append(el("p", "proposal-result", status));
     }
     if(witnessed(e,state.map)){
-      const b=button("回看这次路遇","encounter-link small-quiet",()=>inspectEncounter(e.id,b),"eye");
-      b.dataset.event=String(e.id);b.setAttribute("aria-label","回看第"+e.day+"天 "+e.time+" "+e.from+"与"+e.to+"的路遇");content.append(b)
+      const label = e.duringWalk ? "路遇" : e.keepsakeAction === "inspect" ? "翻看旧物" : "出示旧物";
+      const b = button("回看" + label, "encounter-link small-quiet", () => inspectEncounter(e.id, b), "eye");
+      b.dataset.event = String(e.id);
+      b.setAttribute("aria-label", "回看第" + e.day + "天 " + e.time + " " + e.from + "与" + e.to + "的" + label);
+      content.append(b);
     }
     row.append(
       el("time", "log-time", `D${String(e.day).padStart(2, "0")} ${e.time}`),
@@ -1044,6 +1144,7 @@ function drawRecords() {
 }
 function label(text, input) {
   const n = el("label", "", text);
+  input.setAttribute("aria-label", text);
   n.append(input);
   return n;
 }
@@ -1145,6 +1246,21 @@ function compose(kind, recipient = "", original = null) {
     fold.ontoggle = () => destination.setCustomValidity("");
   }
   f.append(label(isMail ? "信件正文" : "通告正文", text));
+  if (isMail && state.mode === "campaign") {
+    const starters = el("div", "letter-starters");
+    for (const idea of letterOpenings(state.opening, original, state.inbox)) {
+      const draft = button(idea.label, "small-quiet", () => {
+        if (text.value) return;
+        text.value = idea.text;
+        text.dispatchEvent(new Event("input"));
+        text.focus();
+      });
+      draft.title = idea.text;
+      starters.append(draft);
+    }
+    text.addEventListener("input", () => { starters.hidden = Boolean(text.value); });
+    f.append(starters);
+  }
   const actions = el("div", "dialog-actions");
   const submit = el(
     "button",
@@ -1326,15 +1442,18 @@ function appendRepairLots(lots, receipts, priority, events) {
       slip.append(el("p", "dialog-hint", "只保留了件数，来件名称和日期无原件可查。"));
     }
     if (opening && lot.source === priority?.chosen) {
-      heading.append(el("small", "", "已签优先"));
+      const due = priority.forDay ?? state.day;
+      heading.append(el("small", "", due > state.day ? "已约明早点名优先" : "本班已签优先"));
       const order = events.findLast((e) =>
         e.kind === "report" && e.from === "市长" && e.to === "检修台" &&
-        e.public === true && e.workPriority === lot.source && e.day === state.day
+        e.public === true && e.workPriority === lot.source && (priority.order ? e.id === priority.order : (e.forDay ?? e.day) === due)
       );
       if (order) slip.append(objectRecord(order));
     } else if (opening && priority?.eligible?.includes(lot.source)) {
-      const sign = button("先修这批", "secondary", async () => {
-        const ok = await act({ type: "prioritize", source: lot.source });
+      const due = priority.forDay ?? state.day;
+      const label = due > state.day ? "预约明早优先" : "本班优先";
+      const sign = button(label, "secondary", async () => {
+        const ok = await act({ type: "prioritize", source: lot.source, forDay:due });
         if (!ok || !register.isConnected || !dialog.open) return;
         const opened = new Set(Array.from(register.querySelectorAll("details[open]"), (d) => d.dataset.source));
         const focusSource = document.activeElement.closest(".repair-lot")?.dataset.source;
@@ -1494,7 +1613,7 @@ scene.onInspect=(kind,floor)=>{
   }
   if(!body.children.length)body.append(el("p","dialog-hint","换班板上还没有公开记录。"));
 };
-function objectRecord(e){const quote=el("blockquote","object-record");quote.append(el("p","",e.text),el("footer","",e.from+"　　第 "+e.day+" 天 "+e.time));return quote;}
+function objectRecord(e){const quote=el("blockquote","object-record");quote.append(letterText(e),el("footer","",e.from+"　　第 "+e.day+" 天 "+e.time));return quote;}
 function newGame(initial = state?.mode || "campaign") {
   if (pending) return;
   if(!$("entry").hidden)dismissEntry();
@@ -1504,18 +1623,24 @@ function newGame(initial = state?.mode || "campaign") {
     options = el("div", "radio-line");
   const choices = [
     ["shift", "接手排班", "第 2 天 08:13 · 排班切片"],
-    ["campaign", "十天任期", "第 1 天 · 从头上任"],
+    ["campaign", "市长任期", "第 1 天 · 从头上任"],
   ];
   const opening = el("select");
-  opening.add(new Option("随世界种子", "seed"));
+  opening.add(new Option("正式开始", "formal"));
+  opening.add(new Option("新手教学", "tutorial"));
+  opening.add(new Option("旧版随机场景", "seed"));
   opening.add(new Option("旧照片 · 十分钟试玩", "photo"));
   opening.add(new Option("常规交班 · 蓄水四格", "routine"));
   opening.add(new Option("旧机房交班 · 两张待修工签", "oldworks"));
   opening.add(new Option("爆管次日 · 蓄水一格，三人欠休", "rupture"));
   const openingField = label("上任时的地堡", opening);
+  const profiles = el("select");
+  profiles.add(new Option("随种子变化", "varied"));
+  profiles.add(new Option("经典人物设定", "classic"));
+  const profileField = label("居民性格与状态", profiles);
   function setMode(m) {
     mode = m;
-    openingField.hidden = m !== "campaign";
+    openingField.hidden = profileField.hidden = m !== "campaign";
     for (const child of options.children)
       child.setAttribute("aria-pressed", String(child.dataset.mode === m));
   }
@@ -1527,7 +1652,7 @@ function newGame(initial = state?.mode || "campaign") {
     options.append(choice);
   }
   setMode(mode);
-  f.append(options, openingField);
+  f.append(options, openingField, profileField);
   const seed = el("input");
   seed.type = "number";
   seed.min = "0";
@@ -1535,7 +1660,12 @@ function newGame(initial = state?.mode || "campaign") {
   seed.step = "1";
   seed.placeholder = "随机";
   f.append(label("世界种子（可选）", seed));
-  f.append(button("沿用本局种子 " + state.seed, "small-quiet", () => {
+  f.append(button("沿用本局设置 · " + state.seed, "small-quiet", () => {
+    setMode(state.mode);
+    if (state.mode === "campaign") {
+      opening.value = state.startingOpening ?? state.opening;
+      profiles.value = state.profiles ?? "classic";
+    }
     seed.value = String(state.seed);
   }));
   f.append(
@@ -1552,7 +1682,10 @@ function newGame(initial = state?.mode || "campaign") {
   f.onsubmit = (e) => {
     e.preventDefault();
     const cmd = { type: "new", mode };
-    if (mode === "campaign") cmd.opening = opening.value;
+    if (mode === "campaign") {
+      cmd.opening = opening.value;
+      cmd.profiles = profiles.value;
+    }
     if (seed.value !== "") cmd.seed = Number(seed.value);
     act(cmd, { close: true, message: "新一局已开始。" });
   };
@@ -1572,7 +1705,8 @@ function confirmAction(title, text, action, submitTitle, message) {
   );
   body.append(actions);
 }
-$("new").onclick = () => newGame();
+$("new").onclick = () => offerEntry(true);
+$("entry-custom").onclick = () => newGame();
 $("rewind").onclick = showRewind;
 $("save").onclick = () =>
   state.canLoad

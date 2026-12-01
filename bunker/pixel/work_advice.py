@@ -4,6 +4,7 @@ import re
 
 from bunker.agents.inference import action_text, split_priority
 from bunker.pixel.society import requested_day
+from bunker.pixel.training import latest_check
 
 
 def remember_register(game, report):
@@ -34,6 +35,87 @@ def bench_total(game, name, question):
 LEVEL = re.compile(r'(?:剩|读到|实测|复测)(\d+)格')
 
 
+def personal_repairs(game, name, question, chain, asked_day):
+    """Distinguish a worker's signed batch from a named hands-on repair."""
+    count_question = re.search(
+        r'(?:你|您)(?:今天|今早|昨天|昨日|前天|第\d{1,2}天|这班|这一班|自己|本人|亲自|实际|一共|总共|到底|独立|经手)*'
+        r'(?:签|销)(?:了|过|完)?(?:几|多少)(?:件|张)(?:工单|工签|单子|检修单)?[？?。！!，, ]*$', question)
+    if not count_question:
+        return None
+    work_context = any(e.get('facilityRecord') or e.get('tag') == 'lamp_test' for e in chain)
+    if chain and not work_context and not re.search(r'工单|工签|检修单', question):
+        return None
+    day = requested_day(question, game.day)
+    if day is None:
+        parent = next((e for e in chain if e.get('facilityRecord') or e.get('tag') == 'lamp_test'), None)
+        day = parent['day'] if parent else asked_day
+    signed = []
+    lamp = []
+    for note in game.people[name]['memory']:
+        if note['day'] != day or note['tag'] not in ('bench_signature', 'sent:lamp_test'):
+            continue
+        row = game.data['log'][int(note['source'][1:]) - 1]
+        if row['from'] != name:
+            continue
+        if note['tag'] == 'bench_signature' and row.get('repairs'):
+            signed.append(row)
+        elif row.get('tag') == 'lamp_test' and row.get('because'):
+            lamp.append(row)
+    if signed:
+        total = sum(item['count'] for row in signed for item in row['repairs'])
+        answer = f"第{day}天的检修台验收簿上，我签了{total}件。"
+        source = signed[-1]['id']
+    else:
+        answer = f"第{day}天，检修台的签单记录里没有我署名的工签。"
+        source = None
+    check, job = latest_check(game, game.people[name], day)
+    if check and check['from'] == name:
+        answer += f"我在泵房给{job}签了1件复测。"
+        source = source or check['id']
+    if lamp:
+        answer += f"我自己用手灯复测销了{len(lamp)}件，给你寄过回报。"
+        source = source or lamp[-1]['because']
+    return answer, source
+
+
+def intake_answer(game, name, question, chain):
+    """Explain the actual dispatch behind a morning letter, in its author's voice."""
+    original = next((e for e in chain if e["from"] == name and not e.get("wearFault") and
+                     e.get("facilityRecord", {}).get("kind") == "opening"), None)
+    if not original:
+        return None
+    reason_question = re.search(r"为什[么麼]|为何|怎么排|怎样排|什么依据|什么原因", question)
+    bare_reason = question.strip("？?。 ") in ("为什么", "为何", "什么原因", "什么依据")
+    scheduling = re.search(r"先查|先修|先接|排工|排序|排班|这批|这一批|这单|这张单", question)
+    slip_id = original.get("intakeSlip")
+    if not slip_id:
+        if reason_question and (scheduling or bare_reason):
+            return (f"我按本班的验收安排给你报了工：{original['text']}我手里没有另外的改排通知。", original["id"])
+        return None
+    if not any(n["tag"] == "intake_slip" and n["source"] == slip_id for n in game.people[name]["memory"]):
+        return None
+    slip = game.data["log"][int(slip_id[1:])-1]
+    reason, _, batch = slip["text"].partition("请接")
+    title = batch.removesuffix("这批。")
+    reading = "巡水" in reason
+    water_question = bool(re.search(r"水位|水尺|巡水|水表|几格|多少格", question))
+    if water_question and not reading:
+        return None
+    if water_question and not re.search(r"先查|先修|先接|排工", question):
+        day = requested_day(question, game.day)
+        if day is not None and day != slip["day"] - 1:
+            return None
+    source_question = re.search(r"谁告诉|谁转|听谁|从哪.{0,3}(?:知道|得知)|亲眼|亲自|自己量", question)
+    about_batch = title in question or scheduling
+    water_request = water_question and re.search(r"几格|多少|读数|几时|几点|谁|亲眼|亲自|量的|听说|哪天", question)
+    if not (water_request or (reason_question and (about_batch or bare_reason))
+            or (source_question and (about_batch or len(question.strip("？?。")) <= 10))):
+        return None
+    account = reason.replace("昨天", f"第{slip['day']-1}天").replace("今天", "这班")
+    return (f"第{slip['day']}天{slip['time']}，{slip['from']}把接工单转给我，上面写着“{account}”"
+            f"我依据这张单接的是{title}。", slip_id)
+
+
 def last_reading(game, name, day=None):
     for note in reversed(game.people[name]['memory']):
         if note['tag'] not in ('dry','water','filter_witness') or (day is not None and note['day'] != day):
@@ -55,7 +137,19 @@ def water_level(game, name, question):
     if not (re.search(r'水[位量表尺]|渠口|渠边|蓄水|储水', question)
             and re.search(r'几格|多少格|多高|读数是多少|还剩多少', question)):
         return None
-    record = last_reading(game, name, requested_day(question, game.day))
+    day = requested_day(question, game.day)
+    record = last_reading(game, name, day)
+    for slip in reversed(game.people[name]['memory']):
+        if slip['tag'] != 'intake_slip' or '巡水' not in slip['text']:
+            continue
+        observed = slip['day'] - 1
+        if day is not None and day != observed:
+            continue
+        if record and record[0]['day'] >= observed:
+            break
+        reading = LEVEL.search(slip['text'])
+        if reading:
+            return f"值班登记台转给我的接工单记的是第{observed}天巡水{reading[1]}格。", slip['source']
     if not record:
         return '我自己的记录里没有这次水尺读数。', None
     note, _, citation = record

@@ -31,7 +31,7 @@ def available(state):
     pinned = env.get('workPriority',{})
     for lot in env.get('repairQueue',[]):
         if lot['source'] in pinned.get('eligible',[]) and lot['source'] != pinned.get('chosen'):
-            options.append(('优先修'+lot['job'],dict(type='prioritize',source=lot['source'])))
+            options.append((f"第{pinned['forDay']}天先修{lot['job']}",dict(type='prioritize',source=lot['source'],forDay=pinned['forDay'])))
     return options
 
 
@@ -45,18 +45,19 @@ def request(url, command=None):
         return json.load(response)
 
 
-def play(url, seed, opening, chair, out, model):
+def play(url, seed, opening, chair, out, model, profiles="classic"):
     rng = random.Random(seed)
-    state = request(url,dict(type='new',mode='campaign',opening=opening,seed=seed))
+    state = request(url,dict(type='new',mode='campaign',opening=opening,seed=seed,profiles=profiles))
     state = request(url,dict(type='perspective',value='mayor'))
     def emit(**row):
         print(json.dumps(row,ensure_ascii=False,separators=(',',':')),file=out,flush=True)
-    emit(type='start',model=MODEL_ID,revision=MODEL_REVISION,seed=seed,opening=opening,chair=chair)
+    emit(type='start',model=MODEL_ID,revision=MODEL_REVISION,seed=seed,opening=opening,profiles=profiles,chair=chair)
     recent = []
     while not state['outcome']:
         day,minute = state['day'],state['minute']
         options = available(state)
-        if minute in (480, 840, 960) and len(options)>1:
+        if (minute in (480, 840, 960) or any(e.get("keepsakeAction") == "offer" and
+                e["day"] == day and e["time"] == state["time"] for e in state["inbox"])) and len(options)>1:
             rng.shuffle(options)
             papers = [dict(署名=e['from'],时间=e['time'],原话=e['text'])
                       for e in state['inbox'] if e['day']==day][-3:]
@@ -92,6 +93,7 @@ def main():
     arg.add_argument('--seed',type=int,default=18)
     arg.add_argument('--count',type=int,default=1)
     arg.add_argument('--paired',action='store_true',help='Four mayoral priorities play exactly the same city opening')
+    arg.add_argument('--profiles',choices=('classic','varied'),default='classic')
     args=arg.parse_args()
     model=load_responder()
     with args.output.open('x',encoding='utf-8') as out:
@@ -100,7 +102,7 @@ def main():
             opening=('routine','oldworks','rupture')[offset%3]
             chairs=CHAIRS if args.paired else [CHAIRS[offset%len(CHAIRS)]]
             for chair in chairs:
-                print(seed,opening,play(args.url,seed,opening,chair,out,model),flush=True)
+                print(seed,opening,play(args.url,seed,opening,chair,out,model,args.profiles),flush=True)
 
 
 if __name__=='__main__':

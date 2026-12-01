@@ -39,7 +39,8 @@ class MissedWalkCheck(unittest.TestCase):
         self.assertIn('红线', close['text'])
 
     def test_fresh_firsthand_reading_settles_plan_without_spare_trip(self):
-        game = campaign_at(10, 4)
+        # This route produces a fresh witnessed meter reading after the original hearsay.
+        game = campaign_at(12, 9)
         while game.hour != 20:
             game._step()
         resolution = next(e for e in game.data['log'] if e.get('walkAction') == 'already_checked')

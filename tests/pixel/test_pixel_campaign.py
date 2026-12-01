@@ -91,7 +91,7 @@ class CampaignTests(unittest.TestCase):
             s = advance(bad, 'day')
         self.assertEqual(s['outcome']['won'], False)
         records = bad.dump()['handovers']
-        taken = {r['station'] for r in records if r['owner'] == '联席班' and r['day'] == s['day']}
+        taken = {r['station'] for r in records if r['owner'] == '反叛者' and r['day'] == s['day']}
         self.assertEqual(taken, {'下层泵房', '中层水渠'})
         self.assertTrue(any(e['day'] < s['day'] and '联名' in e['text'] for e in s['board']))
         self.assertTrue(any('接管' in e['text'] for e in s['board']))
@@ -206,7 +206,7 @@ class CampaignTests(unittest.TestCase):
         order(game, 'rest')
         advance(game, 'shift')
         h = game.dump()['handovers'][-2:]
-        self.assertEqual([(r['station'], r['owner']) for r in h], [('下层泵房', '联席班'), ('中层水渠', '市政')])
+        self.assertEqual([(r['station'], r['owner']) for r in h], [('下层泵房', '反叛者'), ('中层水渠', '市政')])
         self.assertEqual(h[-1]['who'], '许澄')
         self.assertIsNone(game.snapshot()['outcome'])
 
@@ -218,7 +218,7 @@ class CampaignTests(unittest.TestCase):
             if day < 10:
                 self.assertIsNone(s['outcome'])
         self.assertEqual((s['day'], s['time'], s['outcome']['won']), (10, '18:00', False))
-        self.assertEqual({r['owner'] for r in game.dump()['handovers'][-2:]}, {'联席班'})
+        self.assertEqual({r['owner'] for r in game.dump()['handovers'][-2:]}, {'反叛者'})
 
     def test_model_failure_does_not_strand_private_mail(self):
         def unavailable(name, text, context):
@@ -287,7 +287,7 @@ class CampaignTests(unittest.TestCase):
         self.assertFalse(watch.data['outcome']['won'])
         self.assertTrue(intervene.data['outcome']['won'])
         self.assertTrue(from_warning.data['outcome']['won'])
-        self.assertTrue(all(h['owner'] == '联席班' for h in watch.data['handovers'][-2:]))
+        self.assertTrue(all(h['owner'] == '反叛者' for h in watch.data['handovers'][-2:]))
         self.assertEqual(watch.data['handovers'][-1]['day'], watch.data['day'])
         self.assertTrue(any(e['day'] < watch.day and e.get('tag') == 'petition' for e in watch.data['log']))
 

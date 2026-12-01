@@ -10,7 +10,7 @@ REPORTED = re.compile(r'如果|假如|要是|若能|万一|听说|据说|听到|
                       r'不|取消|推迟|暂停|暂缓|没有|请转告|请告诉|[：:「“『"？?]|(?:说|问)(?:过|起|了)?')
 
 
-def commitments(text, today, names, recipient=None):
+def commitments(text, today, names, recipient=None, term_days=10):
     found = []
     # Preserve punctuation which changes an assertion into a question.
     for sentence in re.findall(r'[^。！？!?；;\n]+[。！？!?；;]?', text):
@@ -31,7 +31,7 @@ def commitments(text, today, names, recipient=None):
                 subjects = [n for n in names if n in clause] or [n for n in names if n in context]
                 if not subjects and recipient and '你' in context + clause:
                     subjects = [recipient]
-                if today <= due <= 10:
+                if today <= due <= term_days:
                     for n in subjects:
                         promise = (n, due, kinds[0])
                         if promise not in found:

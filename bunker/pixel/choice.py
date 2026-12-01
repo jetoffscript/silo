@@ -10,6 +10,21 @@ import random
 import string
 
 
+from bunker.agents.inference import action_text, split_priority
+
+
+def selected_option(raw, choices):
+    if not isinstance(raw, str):
+        return None
+    answer = split_priority(raw)[0].strip()
+    if answer in choices:
+        return answer
+    # With a wrapped API answer, match both sides under the same punctuation rules.
+    normalized = action_text(answer)
+    matches = [key for key in choices if action_text(key) == normalized]
+    return matches[0] if len(matches) == 1 else None
+
+
 def options_in(messages):
     try:
         request = json.loads(messages[-1]['content'])

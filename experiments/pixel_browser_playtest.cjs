@@ -6,13 +6,14 @@ const {mkdtempSync, rmSync} = require("node:fs");
 const {tmpdir} = require("node:os");
 const {join, resolve} = require("node:path");
 const {createInterface} = require("node:readline");
-const {chromium} = require("playwright");
+const {chromium} = require("playwright-core");
 
-async function play(seed, opening, policy, width) {
+async function play(seed, opening, policy, width, filing) {
+  assert(["post", "file", "hold"].includes(filing));
   const root = resolve(__dirname, "..");
   const scratch = mkdtempSync(join(tmpdir(), "silo-browser-"));
   const service = spawn(process.env.PYTHON || join(root, ".venv/bin/python"), [
-    "-u", join(root, "pixel_server.py"), "--save", join(scratch, "slot.json"),
+    "-u", join(root, "pixel_server.py"), "--offline", "--save", join(scratch, "slot.json"),
   ], {stdio:["ignore", "pipe", "inherit"]});
   let browser;
   try {
@@ -33,7 +34,8 @@ async function play(seed, opening, policy, width) {
     await page.click("#new");
     await page.click('button[data-mode="campaign"]');
     const form = page.locator("#dialog-body form");
-    await form.locator("select").selectOption(opening);
+    await form.getByLabel("上任时的地堡").selectOption(opening);
+    await form.getByLabel("居民性格与状态").selectOption("varied");
     await form.locator("input").fill(String(seed));
     async function worldChange(action) {
       const [response] = await Promise.all([
@@ -44,15 +46,30 @@ async function play(seed, opening, policy, width) {
       await page.waitForFunction(() => !document.getElementById("save").disabled);
     }
     await worldChange(() => form.locator('[type="submit"]').click());
-    const counters = {steps:0, decisions:0, proposals:0, reloads:0};
-    let lastStamp = "";
-    while (!(await page.locator(".outcome-title").isVisible())) {
-      assert(counters.steps < 80, "十天过去仍无法结算");
+    if (await page.locator("#perspective").inputValue() !== "mayor")
+      await worldChange(() => page.locator("#perspective").selectOption("mayor"));
+    const openingBrief = await page.locator("#brief").innerText();
+    async function clock() {
       const day = Number((await page.locator("#day").innerText()).match(/\d+/)[0]);
       const time = await page.locator("#clock").innerText();
-      const stamp = day + "-" + time;
-      assert.notEqual(stamp,lastStamp,"按下一步后时钟没有推进");
-      lastStamp = stamp;
+      const [hour, minute] = time.split(":").map(Number);
+      assert(day >= 1 && day <= 10 && hour >= 0 && hour < 24 && minute >= 0 && minute < 60, "任期时钟越界");
+      return {day, time, stamp: day * 1440 + hour * 60 + minute};
+    }
+    const mailByDay = {}, samples = [];
+    const filings = [];
+    const counters = {steps:0, decisions:0, proposals:0, reloads:0};
+    let previous = -1, lastStamp = "";
+    while (!(await page.locator(".outcome-title").isVisible())) {
+      const {day, time, stamp} = await clock();
+      assert(stamp > previous, "按下一步后时钟没有推进");
+      previous = stamp;
+      lastStamp = day + "-" + time;
+      const letter = page.locator("#first-letter:not([hidden])");
+      if (await letter.count()) {
+        mailByDay[day] = (mailByDay[day] || 0) + 1;
+        if (day >= 4 && samples.length < 8) samples.push(lastStamp + " " + (await letter.innerText()).replace(/\s+/g," ").slice(0,150));
+      }
       if(time === "08:00") {
         for (const action of (policy === "requisition" ? ["extend"] :
             policy === "relief" ? ["one", day % 2 ? "water" : "rest"] : [])) {
@@ -67,6 +84,16 @@ async function play(seed, opening, policy, width) {
         await proposal.click();
         await worldChange(() => page.locator("#dialog-body button").filter({hasText:/^批准/}).first().click());
         counters.proposals++;
+      }
+      const pending = page.locator("#orders [data-keepsake-offer]").first();
+      while (filing !== "hold" && await pending.count()) {
+        const key = await pending.getAttribute("data-keepsake-offer");
+        await pending.click();
+        const quote = await page.locator("#dialog-body .object-record").innerText();
+        const choice = page.locator('#dialog-body [data-order="keepsake/'+key+'/'+filing+'"]');
+        assert.equal(await choice.count(), 1);
+        await worldChange(() => choice.click());
+        filings.push({day,time,key,quote});
       }
       if(time === "12:00" && day % 2 === 0) {
         await page.locator("#roster").click();
@@ -92,21 +119,23 @@ async function play(seed, opening, policy, width) {
       assert.equal(await page.locator("#day").innerText(), "第 " + day + " 天");
       assert.equal(await page.locator("#clock").innerText(), hour);
       counters.revisited = label;
-      let remaining = 80;
+      let before = -1;
       while (!(await page.locator(".outcome-title").isVisible())) {
-        assert(remaining-- > 0, "回到交班现场后未能再次结算");
+        const {stamp} = await clock();
+        assert(stamp > before, "回到交班现场后时钟没有推进");
+        before = stamp;
         await worldChange(() => page.locator("#step").click());
       }
     }
     await worldChange(() => page.getByRole("button",{name:"同一开局再试"}).click());
     await page.waitForFunction(()=>document.getElementById("clock").textContent==="08:00");
     const brief = await page.locator("#brief").innerText();
-    assert.equal(brief.includes("爆管"),opening==="rupture");
-    console.log(JSON.stringify({seed, opening, policy, width, ...counters, lastStamp, title, lastBrief}));
+    assert.equal(brief, openingBrief);
+    console.log(JSON.stringify({seed, opening, policy, width, ...counters, filing, filings, lastStamp, title, lastBrief, mailByDay, samples}));
   } finally {
     try {if (browser) await browser.close();}
     finally {service.kill(); rmSync(scratch, {recursive:true,force:true});}
   }
 }
-const [seed="18", opening="routine", policy="observe", width="1280"] = process.argv.slice(2);
-play(Number(seed),opening,policy,Number(width)).catch(err => {console.error(err);process.exitCode=1;});
+const [seed="18", opening="routine", policy="observe", width="1280", filing="hold"] = process.argv.slice(2);
+play(Number(seed),opening,policy,Number(width),filing).catch(err => {console.error(err);process.exitCode=1;});

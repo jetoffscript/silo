@@ -4,7 +4,7 @@ import json
 import math
 import re
 
-from bunker.agents.inference import action_text, split_priority
+from bunker.pixel.choice import selected_option
 from bunker.agents.memory import shorten, terms
 from bunker.pixel.society import requested_day
 from bunker.simulation.world import ROSTER
@@ -99,7 +99,7 @@ def reply(game, who, text):
                     dict(role='user',content=json.dumps(packet,ensure_ascii=False))]
         try:
             raw = game.decider(messages,game._roll(who,'选回信原件'+text))
-            choice = action_text(split_priority(raw)[0]) if isinstance(raw,str) else ''
+            choice = selected_option(raw, menu)
             if choice == unsure:
                 return UNVERIFIED,None
             selected = options.get(choice,selected)

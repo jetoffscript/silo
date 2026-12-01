@@ -23,3 +23,40 @@ test("carries a recorded handover pose through a later conversation", () => {
   assert.equal(poses.get("甲").gesture, "offer");
   assert(!poses.has("丙"));
 });
+
+test("displaying an heirloom can be seen only from the actual conversation at this place and time", () => {
+  const show = {...talk("甲","乙"), keepsake:"ticket", keepsakeAction:"show"};
+  const inspect = {...show, keepsakeAction:"inspect"};
+  assert.equal(visiblePairs([show], people, 1, "20:00").get("乙").item,"ticket");
+  assert.equal(visiblePairs([inspect], people, 1, "20:00").get("乙").gesture,"examine");
+  for(const denied of [{...show,keepsakeAction:"decline"},{...show,kind:"letter"},
+                       {...show,kind:"decision"},{...show,keepsake:"unknown"}])
+    assert.equal(visiblePairs([denied],people,1,"20:00").get("乙")?.item,undefined);
+  assert.equal(visiblePairs([show],people,1,"20:15").size,0);
+  assert.equal(visiblePairs([{...show,to:"丙"}],people,1,"20:00").size,0);
+});
+
+test("a real object showing can be reconstructed only with its two recorded legal positions", async () => {
+  const {witnessed}=await import('../../pixel_web/encounter.js');
+  const map={floors:[{floor:2,tiles:["######","#....#","######"],obstacles:[]}]};
+  const e={...talk("甲","乙"),keepsakeAction:"show",keepsake:"ruler",positions:[{floor:2,x:1,y:1},{floor:2,x:4,y:1}]};
+  assert.equal(witnessed(e,map),true);
+  assert.equal(witnessed({...e,positions:undefined},map),false);
+  assert.equal(witnessed({...e,keepsakeAction:"decline"},map),false);
+  assert.equal(witnessed({...e,kind:"letter"},map),false);
+  assert.equal(witnessed({...e,positions:[e.positions[0],{floor:2,x:0,y:1}]},map),false);
+  assert.equal(witnessed({...e,duringWalk:true,keepsakeAction:undefined},map),false);
+});
+
+test('object replay follows only the recorded walk of the person who approached', async () => {
+  const {recordedApproach}=await import('../../pixel_web/encounter.js');
+  const map={floors:[{floor:2,tiles:["#######","#.....#","#######"],obstacles:[]}]};
+  const pos=x=>({floor:2,x,y:1});
+  const e={...talk("甲","乙"),keepsakeAction:"show",keepsake:"ruler",positions:[pos(3),pos(4)],
+    approach:[[pos(1),pos(2),pos(3)],[pos(4)]]};
+  assert.deepEqual(recordedApproach(e,map),[e.approach[0],[pos(4),pos(4),pos(4)]]);
+  assert.deepEqual(recordedApproach({...e,approach:[[pos(3)],[pos(4)]]},map),null);
+  assert.deepEqual(recordedApproach({...e,approach:[[pos(1),pos(3)],[pos(4)]]},map),null);
+  assert.deepEqual(recordedApproach({...e,approach:[[pos(1),pos(2),pos(3)],[pos(5),pos(4)]]},map),null);
+  assert.deepEqual(recordedApproach({...e,positions:[pos(2),pos(4)]},map),null);
+});

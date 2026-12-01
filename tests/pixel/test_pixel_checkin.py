@@ -32,6 +32,16 @@ class CheckIn(unittest.TestCase):
             testimonies.append(source)
         self.assertEqual(len(set(testimonies)),3)
 
+    def test_model_can_select_a_real_diary_sentence_ending_in_a_full_stop(self):
+        g = Campaign.restore(self.saved)
+        def choose(messages, seed):
+            packet = json.loads(messages[-1]['content'])
+            return next(key for key in packet.get('我的近况', {}) if key.endswith('。'))
+        g.decider = choose
+        letter = send(g, '季师傅', '能跟我聊两句吗？')
+        self.assertEqual(letter['topicSelection'], '本机模型选择')
+        self.assertTrue(letter.get('because'))
+
     def test_casual_invitation_is_not_a_duty_to_tell_the_mayor(self):
         g=Campaign.restore(self.saved)
         packets=[]

@@ -34,9 +34,9 @@ def check_evidence(state, previous_ids):
     return ids
 
 
-def play(seed,variant,map_version=CONTROL_MAP_VERSION, social=False):
+def play(seed,variant,map_version=CONTROL_MAP_VERSION, social=False, profiles="classic"):
     rng = random.Random(f'{seed}:{variant}')
-    game = Campaign(seed, map_version=map_version)
+    game = Campaign(seed, map_version=map_version, profiles=profiles)
     state = game.snapshot()
     ids = set()
     commands = []
@@ -79,13 +79,14 @@ if __name__ == '__main__':
     parser.add_argument('--variant',type=int,default=0)
     parser.add_argument('--map-version', type=int, choices=(1,2,3), default=CONTROL_MAP_VERSION)
     parser.add_argument('--social', action='store_true', help='add optional evening tables and inspect the resulting trace')
+    parser.add_argument("--profiles", choices=("classic","varied"), default="classic")
     args=parser.parse_args()
     totals=Counter()
     for seed in range(args.first,args.first+args.count):
         try:
-            day,won,n=play(seed,args.variant,args.map_version,args.social)
+            day,won,n=play(seed,args.variant,args.map_version,args.social,args.profiles)
         except Exception:
-            print(f'请复现 --first {seed} --count 1 --variant {args.variant} --map-version {args.map_version}' + (' --social' if args.social else ''),flush=True)
+            print(f'请复现 --first {seed} --count 1 --variant {args.variant} --map-version {args.map_version} --profiles {args.profiles}' + (' --social' if args.social else ''),flush=True)
             raise
         totals['守住' if won else '失控']+=1
         totals['动作数']+=n

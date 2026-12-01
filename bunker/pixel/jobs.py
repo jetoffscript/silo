@@ -62,19 +62,41 @@ def older_receipt(records, today):
 
 def priority(game):
     queue = game.data.get('repairQueue', [])
-    chosen = (game.data.get('workPriority') or {}).get('source')
-    eligible = [r['source'] for r in queue if r['source']] if (
-        len(queue) > 1 and game.hour < 9 and not game.data['outcome']
+    for_day = game.day + int(game.hour >= 9)
+    field = "nextPriority" if for_day > game.day else "workPriority"
+    instruction = game.data.get(field) or {}
+    eligible = [r["source"] for r in queue if r["source"]] if (
+        len(queue) > 1 and for_day <= game.term_days and not game.data["outcome"]
     ) else []
-    return dict(eligible=eligible, chosen=chosen)
+    return dict(eligible=eligible, chosen=instruction.get("source"), order=instruction.get("order"), forDay=for_day)
 
 
-def pin(game, source):
+def pin(game, source, for_day=None):
     options = priority(game)
-    if source not in options['eligible'] or source == options['chosen']:
-        raise ValueError('只能在早班点名前改签仍在架的一批工件。')
-    lot = next(r for r in game.data['repairQueue'] if r['source'] == source)
-    receipt = game._event('report', '市长', '检修台',
-                          f"我把{lot['job']}的工签移到最前。工时和到场人数照常点名。",
-                          because=source, workPriority=source, public=True)
-    game.data['workPriority'] = dict(source=source, order=receipt['id'])
+    if for_day is None:
+        for_day = game.day
+    if type(for_day) is not int or for_day != options["forDay"]:
+        raise ValueError("这张优先单的点名日期与当前班次不合。")
+    if source not in options["eligible"] or source == options["chosen"]:
+        raise ValueError("请在仍待排工的批次里另选一张工签。")
+    lot = next(r for r in game.data["repairQueue"] if r["source"] == source)
+    later = for_day > game.day
+    when = f"第{for_day}天点名时" if later else "本班点名前"
+    receipt = game._event("report", "市长", "检修台",
+                          f"{when}先办{lot['job']}。工时和到场人数照常点名。",
+                          because=source, workPriority=source, public=True, forDay=for_day)
+    field = "nextPriority" if later else "workPriority"
+    game.data[field] = dict(source=source, order=receipt["id"])
+
+
+def start_shift(game):
+    game.data.pop("workPriority", None)
+    instruction = game.data.pop("nextPriority", None)
+    if not instruction:
+        return
+    if any(lot["source"] == instruction["source"] for lot in game.data.get("repairQueue", [])):
+        game.data["workPriority"] = instruction
+        return
+    order = game.data["log"][int(instruction["order"][1:])-1]
+    game._event("report", "检修台", "市长", f"昨天的优先单已经销单。原批次已办完，今早按架上余单排班。原指令：{order['text']}",
+                because=order["id"], priorityStatus="cleared")

@@ -67,6 +67,19 @@ def initialize(name, person):
     person['pursuit'] = progress
 
 
+def asks_about_own_sample(name, text):
+    if not re.search(r'进度|做好|做完|做到|画好|画完|画到|弄好|怎么样|做得|画得|谁.*用', text):
+        return False
+    if any(other != name and other in text for other in ROSTER):
+        return False
+    cfg = PROFILES[name]
+    medium = SAMPLES[cfg['做法']]
+    # Match a recognizable fragment of the subject as well as the medium.
+    # "图画好了吗" alone cannot identify which drawing the writer means.
+    stems = (cfg['对象'][i:i + 2] for i in range(len(cfg['对象']) - 1))
+    return (medium in text or cfg['做法'] == '绘图' and '图' in text) and any(stem in text for stem in stems)
+
+
 def answer(name, person, text=''):
     card = person['pursuit']
     intro = f'我想{aim(name)}。'
@@ -97,7 +110,7 @@ def answer(name, person, text=''):
         '互校': '等午休手头有空，我想先做一张，再找人帮我挑错。',
         '自验': '我想趁留在本岗吃午饭时做一张，隔一班自己重新试过。',
     }[habit]
-    return intro + next_step, None
+    return ('我还没做出第一份。' if asks_about_own_sample(name, text) else '') + intro + next_step, None
 
 
 def home_break(game, name, period='午休', break_source=None):

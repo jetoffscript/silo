@@ -61,6 +61,11 @@ class OldWorks(unittest.TestCase):
         self.assertEqual(g.dump(),other.dump())
         additional = [e for e in g.data['log'] if e.get('wearFault') and e['day'] > 1]
         self.assertTrue(additional)
+        early = next(e for e in before['log'] if e.get('wearFault') == 'lathe')
+        later = next(e for e in additional if e.get('wearFault') == 'lathe')
+        self.assertIn('今早', early['text'])
+        self.assertIn('下一班', later['text'])
+        self.assertNotIn('今早', later['text'])
         for e in additional:
             self.assertGreaterEqual(e['load'], e['limit'])
             self.assertIn(e['from'],g.people)

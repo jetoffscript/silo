@@ -9,11 +9,11 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23e3b45d' d='M0 0h16v16H0z'/%3E%3Cpath fill='%23232622' d='M3 4h10v2H3zm0 3h10v2H3zm0 3h10v2H3z'/%3E%3C/svg%3E"
     />
-    <title>18 号地堡 · 市长的十天</title>
-    <link rel="stylesheet" href="/style.css" />
-    <script type="module" src="/app.js"></script>
+    <title>18 号地堡 · 市长任期</title>
+    <link rel="stylesheet" href="/style.css?v=guided" />
+    <script type="module" src="/app.js?v=modal"></script>
   </head>
-  <body>
+  <body class="at-title">
     <header class="masthead">
       <div class="mast-inner">
         <div class="brand">
@@ -22,7 +22,7 @@
           ></span>
           <div class="brand-text">
             <h1>18 号地堡</h1>
-            <span id="mode-title">市长的十天</span>
+            <span id="mode-title">市长任期</span>
           </div>
         </div>
         <nav class="file-menu" aria-label="游戏档案">
@@ -39,6 +39,24 @@
     </header>
     <main>
       <div id="connection" class="connection" role="status">正在接入地堡…</div>
+      <section id="entry" class="title-screen" aria-labelledby="entry-title" hidden>
+        <div class="title-menu">
+          <h1 id="entry-title">18 号地堡</h1>
+          <div class="title-actions">
+            <button id="entry-tutorial" data-busy>新手教学</button>
+            <button id="entry-campaign" data-busy>直接开始</button>
+          </div>
+          <button id="entry-skip" class="small-quiet" hidden>返回当前地堡</button>
+          <details id="entry-scenes" hidden><summary>单独试玩一个场景</summary><div class="entry-photo">
+              <button type="button" id="entry-photo" class="entry-option" data-busy><span class="entry-icon" data-icon="file"></span><span><strong>旧照片</strong><small>经典开局 · 为一张合影安排核对地点。</small></span></button>
+              <button type="button" id="entry-photo-random" class="entry-variant" data-busy aria-label="随机开启旧照片">随机开局</button>
+            </div>
+            <button type="button" id="entry-shift" class="entry-option" data-busy>
+              <span class="entry-icon" data-icon="stamp"></span><span><strong>接手排班</strong><small>第 2 天 08:13。三层已签下一班的约定，等你核发班表。</small></span><span data-icon="chevron"></span>
+            </button>
+            <button type="button" id="entry-custom" class="secondary">自定开局与种子</button></details><button type="button" id="entry-load" class="secondary" data-busy hidden><span data-icon="folder"></span>继续上次存档</button>
+        </div>
+      </section>
       <div class="workspace" id="workspace" hidden>
         <section class="monitor panel" aria-labelledby="map-heading">
           <div class="panel-head">
@@ -92,7 +110,7 @@
                 <span data-icon="step"></span><span>一步</span></button
               ><button id="fast" class="advance">
                 <span data-icon="forward"></span><span>到交班</span></button
-              ><button id="fast-day" class="advance">
+              ><button id="fast-incident" hidden>到突发事件</button><button id="fast-day" class="advance">
                 <span data-icon="sun"></span><span>到次日</span>
               </button>
             </div>
@@ -105,17 +123,6 @@
             </h2>
             <span class="desk-lamp" aria-hidden="true"></span>
           </div>
-          <section id="entry" class="entry" aria-labelledby="entry-title" hidden>
-            <div class="entry-heading"><h3 id="entry-title">选择上任时刻</h3><button type="button" id="entry-skip" class="small-quiet">跳过</button></div>
-            <button type="button" id="entry-campaign" class="entry-option" data-busy>
-              <span class="entry-icon" data-icon="flag"></span><span><strong>从第一天上任</strong><small>守住十天。泵房和水渠都把钥匙交给联席班，你的任期就会提前结束。</small></span><span data-icon="chevron"></span>
-            </button>
-            <button type="button" id="entry-photo" class="entry-option" data-busy><span class="entry-icon" data-icon="file"></span><span><strong>旧照片</strong><small>十分钟试玩 · 为一张合影安排核对地点。</small></span><span data-icon="chevron"></span></button>
-            <button type="button" id="entry-shift" class="entry-option" data-busy>
-              <span class="entry-icon" data-icon="stamp"></span><span><strong>接手排班</strong><small>第 2 天 08:13。三层已签下一班的约定，等你核发班表。</small></span><span data-icon="chevron"></span>
-            </button>
-            <button type="button" id="entry-load" class="secondary" data-busy hidden><span data-icon="folder"></span>继续上次存档</button>
-          </section>
           <div class="desk-inner">
             <article class="brief-paper">
               <div class="paper-title">
@@ -126,7 +133,7 @@
             </article>
             <section class="order-section">
               <h3><span data-icon="stamp"></span>正式指令</h3>
-              <div id="orders"></div><button type="button" id="first-rollcall" class="secondary" hidden><span data-icon="step"></span>到 09:00 看点名</button>
+              <div id="orders"></div><button type="button" id="first-rollcall" class="secondary" hidden><span data-icon="step"></span><span id="rollcall-label">到 09:00 看点名</span></button>
             </section>
             <div class="compose-actions">
               <button id="notice" class="secondary">
@@ -164,6 +171,10 @@
         </section>
       </div>
     </main>
+    <aside id="lesson" hidden aria-live="polite" aria-label="新手教学">
+      <header><small></small><button class="lesson-skip">退出指引</button></header>
+      <h2></h2><p></p><button class="lesson-next"></button>
+    </aside>
     <dialog id="dialog">
       <div class="dialog-head">
         <h2 id="dialog-title"></h2>

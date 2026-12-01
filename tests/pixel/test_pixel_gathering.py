@@ -276,7 +276,7 @@ class OpenTables(unittest.TestCase):
             g.act({'type': 'advance', 'target': 'day'})
         pump, canal = g.data['handovers'][-2:]
         self.assertTrue(g.data['outcome']['won'])
-        self.assertEqual((pump['owner'], canal['owner'], canal['who']), ('联席班', '市政', '晚班领班'))
+        self.assertEqual((pump['owner'], canal['owner'], canal['who']), ('反叛者', '市政', '晚班领班'))
         self.assertTrue(any(t.get('host') for t in g.data['tables']))
 
     def test_a_later_trial_can_be_asked_about_by_its_table_date(self):

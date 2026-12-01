@@ -102,7 +102,7 @@ class FloorPlanTests(unittest.TestCase):
             if game.data['outcome']['won']:
                 self.assertEqual(game.day, 10)
             else:
-                self.assertEqual({r['owner'] for r in final}, {'联席班'})
+                self.assertEqual({r['owner'] for r in final}, {'反叛者'})
 
     def test_cross_floor_and_stationary_people_do_not_generate_spurious_meetings(self):
         origin = position('', '下层泵房')

@@ -9,7 +9,7 @@ from bunker.pixel import jobs as pixel_jobs
 
 MACHINES = {
     'gate': ('尾渠回位阀的弹簧', 6, '巡水时回位阀合不严，每次巡水会多漏一格。'),
-    'lathe': ('检修台进给丝杠', 5, '丝杠卡住，只能用手轮先修一件。有人来借班的话，换完丝杠，今早就能接着修下一件。'),
+    'lathe': ('检修台进给丝杠', 5, '丝杠卡住，只能用手轮先修一件。'),
 }
 
 
@@ -17,6 +17,9 @@ def _file(game, key, witness, inherited=False):
     row = game.data['machineWear'][key]
     title, limit, symptom = MACHINES[key]
     prefix = '接过夜班，我在现场试了一次。' if inherited else f"上次归零后，刻度已经走到{row['load']}/{limit}。"
+    if key == 'lathe':
+        shift = '今早' if game.hour < 9 else '下一班'
+        symptom += f'{shift}若先换丝杠，又有足够借班人手到场，就能接着修下一件。'
     observation = game._action(witness, symptom, 'machine_reading')
     observation.update(wearFaultObserved=key, load=row['load'], limit=limit)
     receipt = game._letter(witness, '市长', f'{prefix}{symptom}我已给{title}挂一张工签。',

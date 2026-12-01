@@ -43,3 +43,14 @@ test("a bulletin board on an open landing does not claim the stairs or the whole
   assert.equal(plan.at(6, 1), undefined);
   assert.equal(plan.at(5, 1), undefined);
 });
+
+test("the room's journal contains only dated actions and conversations recorded at that site", async () => {
+  const { roomJournal } = await import("../../pixel_web/room-watch.js");
+  const at = (id, fields = {}) => ({id, day:2, time:"12:00", from:"苏牧", to:"柏宁", kind:"talk", place:"中层食堂", ...fields});
+  const publicRecords = [at("a"), at("b",{day:1}), at("c",{time:"10:45",kind:"action",place:"下层工具间"}),
+    at("d",{kind:"decision"}), at("e",{kind:"letter"}), at("f",{place:undefined}), at("g",{time:"12:30"}),at("h",{kind:"decision",keepsakeAction:"read",place:"下层工具间"})];
+  const aliases = {"下层工具间":"机械部工具间"};
+  assert.deepEqual(roomJournal(publicRecords,2,"中层食堂",aliases).map(e=>e.id), ["g","a"]);
+  assert.deepEqual(roomJournal(publicRecords,2,"机械部工具间",aliases).map(e=>e.id), ["h","c"]);
+  assert.deepEqual(roomJournal([],2,"中层食堂",aliases), []);
+});

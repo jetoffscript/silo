@@ -5,6 +5,7 @@ import { painter, personSprite } from "./sprites.js";
 import { TILE, departments } from "./rooms.js";
 import { lightingPhase, lightLayer } from "./shift-light.js";
 import { walkFrame } from "./stride.js";
+import { displayedKeepsake, drawReceivedItem } from "./interactions.js";
 const eq = (a, b) =>
   a && b && a.floor === b.floor && a.x === b.x && a.y === b.y;
 const valid = (p, map) =>
@@ -18,23 +19,27 @@ const valid = (p, map) =>
       !(f.obstacles || []).some(([x, y]) => p.x === x && p.y === y),
   );
 export function witnessed(e, map) {
-  return (
-    e?.kind === "talk" &&
-    e.duringWalk === true &&
-    typeof e.from === "string" &&
-    typeof e.to === "string" &&
-    Array.isArray(e.positions) &&
-    e.positions.length === 2 &&
-    e.positions.every((p) => valid(p, map)) &&
-    e.positions[0].floor === e.positions[1].floor &&
-    Math.abs(e.positions[0].x - e.positions[1].x) +
-      Math.abs(e.positions[0].y - e.positions[1].y) <=
-      1
-  );
+  if (e?.kind !== "talk" || typeof e.from !== "string" || typeof e.to !== "string" ||
+      !Array.isArray(e.positions) || e.positions.length !== 2 || !e.positions.every(p => valid(p, map))) return false;
+  const [a, b] = e.positions;
+  if (a.floor !== b.floor) return false;
+  if (e.duringWalk) return Math.abs(a.x - b.x) + Math.abs(a.y - b.y) <= 1;
+  return Boolean(e.place && displayedKeepsake(e));
 }
-function approach(event, map) {
-  const names = [event.from, event.to];
-  const tracks = names.map((n) => event.approach?.[n]);
+export function recordedApproach(event, map) {
+  let tracks;
+  if (event.duringWalk) {
+    tracks = [event.approach?.[event.from], event.approach?.[event.to]];
+  } else {
+    if (!displayedKeepsake(event) || !Array.isArray(event.approach) || event.approach.length !== 2) return null;
+    const paths = event.approach;
+    if (!paths.every(path => Array.isArray(path) && path.length) || !paths.some(path => path.length === 1)) return null;
+    const [a, b] = event.positions;
+    if (a.floor !== b.floor || Math.abs(a.x - b.x) + Math.abs(a.y - b.y) !== 1) return null;
+    if (paths.some(path => path.some(p => p?.floor !== a.floor))) return null;
+    const length = Math.max(paths[0].length, paths[1].length);
+    tracks = paths.map(path => path.length === 1 ? Array(length).fill(path[0]) : path);
+  }
   if (
     tracks.some(
       (r, i) =>
@@ -122,9 +127,11 @@ export class EncounterView {
     if (!witnessed(event, map)) return false;
     this.event = event;
     this.frames = frames;
-    this.tracks = approach(event, map);
+    this.tracks = recordedApproach(event, map);
+    const kind = event.duringWalk ? "路遇" : event.keepsakeAction === "inspect" ? "翻看旧物" : "出示旧物";
+    this.root.setAttribute("aria-label", "回看" + kind);
     this.heading.textContent =
-      "第 " + event.day + " 天 " + event.time + " · 路遇";
+      "第 " + event.day + " 天 " + event.time + " · " + kind;
     const p = event.positions[0];
     this.place.textContent =
       "0" +
@@ -141,10 +148,14 @@ export class EncounterView {
     this.root.hidden = false;
     const bounds = (p, extent, span) =>
       Math.max(0, Math.min(p - Math.floor(span / 2), extent - span));
-    const w = Math.min(15, map.width),
-      h = Math.min(8, map.height);
-    this.left = bounds(p.x, map.width, w);
-    this.top = bounds(p.y, map.height, h);
+    const q = event.positions[1];
+    const framing = this.tracks && !event.duringWalk ? this.tracks.flat() : [p, q];
+    const xs = framing.map(cell => cell.x), ys = framing.map(cell => cell.y);
+    const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
+    const w = Math.min(Math.max(15, right - left + 6), map.width);
+    const h = Math.min(Math.max(8, bottom - top + 5), map.height);
+    this.left = bounds(Math.floor((left + right) / 2), map.width, w);
+    this.top = bounds(Math.floor((top + bottom) / 2), map.height, h);
     this.canvas.width = w * TILE;
     this.canvas.height = h * TILE;
     this.floor = p.floor;
@@ -172,14 +183,15 @@ export class EncounterView {
     const traj = this.tracks,
       max = traj ? traj[0].length - 1 : 0,
       reduced = matchMedia("(prefers-reduced-motion: reduce)").matches,
+      stepMs = e.duringWalk ? 420 : Math.min(350, 2400 / Math.max(1, max)),
       tick = Math.min(
         max,
-        reduced ? this.stillTick : (performance.now() - this.start) / 420,
+        reduced ? this.stillTick : (performance.now() - this.start) / stepMs,
       );
     const end = tick >= max;
     const replayLabel = reduced
       ? end ? "从第一步看" : `下一步（${tick + 2} / ${max + 1}）`
-      : "重播这次路遇";
+      : e.duringWalk ? "重播这次路遇" : "重看走近过程";
     if (this.play.textContent !== replayLabel) this.play.textContent = replayLabel;
     const poses = e.positions.map((p, i) => {
       const rest = i ? "west" : "east";
@@ -223,7 +235,11 @@ export class EncounterView {
       const x = (p.x - this.left + 0.5) * TILE + (overlap ? (i ? 5 : -5) : 0),
         y = (p.y - this.top + 0.72) * TILE;
       g.oval(Math.round(x), Math.round(y), 7, 2, i ? "#bbcfaa" : "#f0cf81");
-      personSprite(g, i ? e.to : e.from, x, y, p.phase, p.dir, end ? (i ? "listen" : "speak") : "");
+      const item = displayedKeepsake(e);
+      const gesture = item ? (i ? (e.keepsakeAction === "inspect" ? "examine" : "receive") : "offer")
+        : i ? "listen" : "speak";
+      personSprite(g, i ? e.to : e.from, x, y, p.phase, p.dir, end ? gesture : "");
+      if (item && end && i === 1) drawReceivedItem(g, x + (p.dir === "west" ? -8 : 8), y - 8, item);
       tag.style.left = (x / c.width) * 100 + "%";
       const closePair =
         Math.abs(other.x - p.x) < 1.7 && Math.abs(other.y - p.y) < 1.7;

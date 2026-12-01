@@ -56,6 +56,32 @@ def initialize(name, p):
     pixel_pursuits.initialize(name, p)
 
 
+def vary_starting_residents(game):
+    for name, person in game.people.items():
+        for key in ("energy", "concern"):
+            person[key] = max(0, min(100, person[key] + game._roll(name, "开局/" + key) % 17 - 8))
+        person["trust"] = {
+            other: max(0, min(100, value + game._roll(name, "开局信任/" + other) % 13 - 6))
+            for other, value in person["trust"].items()
+        }
+
+    # Some neighbors already know one another through a shared off-duty interest.
+    # Give at most a third of the cast a new tie, and at most one per person.
+    available = sorted(game.people, key=lambda n: (game._roll(n, "旧相识"), n))
+    for _ in range(len(available) // 6):
+        while available:
+            first = available.pop()
+            a = game.people[first]
+            peers = [n for n in available if game.people[n]["wish"] == a["wish"]
+                     and n not in a["trust"] and first not in game.people[n]["trust"]]
+            if peers:
+                second = max(peers, key=lambda n: (game._roll(n, "旧相识/" + first), n))
+                available.remove(second)
+                for sender, receiver in ((first, second), (second, first)):
+                    game.people[sender]["trust"][receiver] = 55 + game._roll(sender, "交情/" + receiver) % 12
+                break
+
+
 def remember_feeling(person, tag):
     delta = GRIEVANCES.get(tag)
     if delta:
@@ -125,7 +151,7 @@ def speak_on_walk(game, pair, views, moment, tick, point, map_data):
         if any(views[n]['committed'] or people[n]['plan'] for n in pair) or a['wish_progress'] > 0:
             return False
         last = people[first]['last_invited']
-        if (last and game.day - last < 3) or game.day == 10:
+        if (last and game.day - last < 3) or game.day == game.term_days:
             return False
     if game._roll(first + second, '擦肩') > 23 + (a['trust'].get(second, 48) - 45) // 2 + a['grievance']:
         return False
@@ -316,7 +342,7 @@ def settle_relief(game):
         elif helper in ('苏牧', '许澄') and game.data['support'] == 'water' and not game.data['support_used']:
             reason = '刚来的市政支援单把我调走了'
         elif game.data['resolution'] and helper in game.data['resolution']['roster'].values():
-            reason = '我接了联席班的钥匙'
+            reason = '我接了反叛者的钥匙'
         if reason:
             ack = game.data['log'][int(request['reply'][1:]) - 1]
             msg = game._letter(helper, n, f"我在第{ack['day']}天{ack['time']}答应的替班没落地：{reason}。", 'failed_cover')
@@ -639,11 +665,36 @@ def personal_answer(name, p, text, day, hour, question_source=None):
     mail = received_letter(name, p, text, day, question_source)
     if mail is not None:
         return mail
-    if re.search(r'样卡|小样|爱好|自己的兴趣|午休.*(?:琢磨|想学|练什么)|业余|心愿|最想学',text):
+    if re.search(r'(?:今晚|今天|饭约).{0,12}(?:约了谁|饭约|和谁|跟谁|谁一起)|约了谁.{0,5}(?:晚饭|吃饭)', text) and any(word in text for word in ('饭约','吃饭','晚饭')):
+        named = [other for other in ROSTER if other != name and other in text]
+        due = requested_day(text, day)
+        notes = [note for note in p['memory'] if note['day'] == (day if due is None else due)
+                 and note['tag'].removeprefix('sent:') in ('meal', 'meal_decline', 'meal_accept')
+                 and all(other in note['participants'] for other in named)]
+        if notes:
+            note = notes[-1]
+            peer = next(other for other in note['participants'] if other != name)
+            tag = note['tag'].removeprefix('sent:')
+            if tag == 'meal':
+                return f"我和{peer}的饭约只有邀信。{note['text']}", note['source']
+            speaker = '我' if note['tag'].startswith('sent:') else peer
+            verdict = '答应' if tag == 'meal_accept' else '婉拒'
+            return f"我和{peer}说过这件事。{speaker}已经{verdict}。{note['text']}", note['source']
+        plan = p.get('plan')
+        if plan and plan['purpose'] == 'meal' and plan['due'] == (day if due is None else due) and (not named or named == [plan['other']]):
+            return f"我答应了和{plan['other']}到中层食堂碰头。", plan['because']
+        return '我自己这里没有这次饭约的来往。', None
+    if pixel_pursuits.asks_about_own_sample(name, text) or re.search(r'样卡|小样|爱好|自己的兴趣|午休.*(?:琢磨|想学|练什么)|业余|心愿|最想学',text):
         return pixel_pursuits.answer(name, p, text)
     relationship = relationship_answer(name, p, text, day, hour)
     if relationship is not None:
         return relationship
+    if re.search(r'跟谁.{0,6}熟|跟哪些居民.{0,6}熟|你.{0,4}熟人.{0,4}(?:谁|哪些)|你认识哪些', text):
+        known = sorted((n for n in p["trust"] if n in ROSTER),
+                       key=lambda n: (-p["trust"][n], n))
+        if known:
+            return "平常我跟" + "、".join(known) + "有来往。", None
+        return "我手头还没有能指名的熟人。", None
     shift = shift_answer(p, text, day, hour)
     if shift is not None:
         return shift
@@ -886,10 +937,52 @@ def decide_proposal(game, key):
         confirm['because'] = e['id']
 
 
+def answer_dinner(game, host, guest, invite):
+    g = game.people[guest]
+    if g['assignment'] == 'extend' and guest in game.data['site_crew']:
+        answer = '我刚在检修台点过名，晚班还要留台，这一回别给我留座了。'
+    elif g['plan'] or g['energy'] < 36 or g['debt'] >= 2:
+        answer = '我得先顾已经排好的事，这一回别给我留座了。'
+    elif g['trust'].get(host, 48) + game._roll(host + guest, '改约意愿') // 5 < (48 if invite.get('because') else 54):
+        answer = '这回我想自己吃，改天碰上再说。'
+    else:
+        answer = '今晚有空。20时到中层食堂碰面。'
+    agreed = '有空' in answer
+    reply = game._letter(guest, host, answer, 'meal_accept' if agreed else 'meal_decline')
+    reply['because'] = invite['id']
+    return agreed, reply
+
+
+def first_dinner(game, pantry):
+    if game.starting_opening in ("seed", "formal", "tutorial"):
+        # The item belongs to this host. Only acquaintances already known to the host can be invited.
+        host, _, item = max(pantry, key=lambda row: (
+            game.people[row[0]]["energy"] // 3 + game._roll(row[0], "想约人吃饭"), row[0]))
+        owner = game.people[host]
+        peers = [name for name in owner["trust"] if name in game.people and name != host]
+        guest = max(peers, key=lambda name: (
+            owner["trust"][name] + game._roll(host + name, "想同桌的人") // 2, name))
+    else:
+        host, guest, item = pantry[0]
+    invite = game._letter(host, guest, f"晚饭到中层食堂来吧，我替你留着{item}。", "meal")
+    invite["appointment"] = dict(day=1, minute=20*60, place="中层食堂")
+    dinner = dict(host=host, guest=guest, original=guest, item=item, day=1, state="accepted", invite=invite["id"])
+    if game.starting_opening in ("seed", "formal", "tutorial"):
+        agreed, reply = answer_dinner(game, host, guest, invite)
+        dinner["reason"] = reply["id"]
+        if not agreed:
+            dinner["state"] = "declined"
+            held = game._action(host, f"收到婉拒，把原先替{guest}留的{item}放回柜里。", "retained")
+            held["because"] = reply["id"]
+            held["private"] = True
+            dinner["retained"] = held["id"]
+    game.data["dinner"] = dinner
+
+
 def revisit_dinner(game):
     """失约后的留物者只知道自己在桌边的经历和收到的回信。"""
     old = game.data['dinner']
-    if not old or old['state'] not in ('missed', 'declined') or old['day'] >= game.day or game.day >= 10:
+    if not old or old['state'] not in ('missed', 'declined') or old['day'] >= game.day or game.day >= game.term_days:
         return
     host, original = old['host'], old['original']
     h = game.people[host]
@@ -916,18 +1009,7 @@ def revisit_dinner(game):
     invite = game._letter(host, guest, text, 'meal')
     invite['because'] = why
     invite['appointment'] = dict(day=game.day, minute=20*60, place='中层食堂')
-    g = game.people[guest]
-    if g['assignment'] == 'extend' and guest in game.data['site_crew']:
-        answer = '我刚在检修台点过名，晚班还要留台，这一回别给我留座了。'
-    elif g['plan'] or g['energy'] < 36 or g['debt'] >= 2:
-        answer = '我得先顾已经排好的事，这一回别给我留座了。'
-    elif g['trust'].get(host, 48) + game._roll(host + guest, '改约意愿') // 5 < 48:
-        answer = '这回我想自己吃，改天碰上再说。'
-    else:
-        answer = '我看过自己的白班单，今晚有空。20时到中层食堂碰面。'
-    agreed = '有空' in answer
-    reply = game._letter(guest, host, answer, 'meal_accept' if agreed else 'meal_decline')
-    reply['because'] = invite['id']
+    agreed, reply = answer_dinner(game, host, guest, invite)
     game.data['dinner'] = dict(
         host=host,
         guest=guest,

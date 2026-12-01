@@ -2,6 +2,8 @@
 
 
 def visible_to_mayor(e):
+    if e.get('private'):
+        return False
     if e.get('photo') in ('seen','copy','signed','departure','receipt_read'):
         return False
     if e.get('tableAction'):

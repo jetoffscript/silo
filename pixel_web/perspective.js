@@ -99,6 +99,16 @@ export function termDocuments(state) {
 export function closingAccounts(state) {
   const mail = state.inbox.filter((e) => e.to === "市长");
   const rows = [];
+  for (const offer of mail.filter(e => e.keepsakeAction === "offer")) {
+    const decision = state.events.find(e => e.from === "市长" && e.because === offer.id
+      && ["post", "file"].includes(e.keepsakeAction));
+    const updates = mail.filter(e => e.keepsake === offer.keepsake && e.keepsakeAction === "update");
+    const how = !decision ? "尚未批复" : decision.keepsakeAction === "file" ? "已封存，收据寄给" + offer.from
+      : "已贴在" + decision.to;
+    const item = offer.itemName || offer.from + "的旧物记录";
+    rows.push({line: item + " · " + how + (updates.length ? "，收到复核补记" : "") + "。",
+      papers: [offer, decision, ...updates].filter(Boolean)});
+  }
   const promises = mail.filter((e) => typeof e.promiseKept === "boolean");
   if (promises.length) {
     const kept = promises.filter((e) => e.promiseKept).length;

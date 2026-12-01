@@ -69,7 +69,26 @@ class PhotoReceipt(unittest.TestCase):
         self.assertTrue(any(time[-2:] != "00" for time, _ in arrivals))
         for e in game.data["log"]:
             self.assertIn(e["time"][-2:], ("00", "15", "30", "45"))
+        for person in game.people.values():
+            minutes = [row["hour"] * 60 + row.get("minute", 0) for row in person["whereabouts"] if row["day"] == 2]
+            self.assertEqual(minutes, list(range(8 * 60, 18 * 60 + 1, 15)))
         self.assertEqual(game.dump(), self.play(saved, "post").dump())
+
+    def test_notice_during_first_mail_reaches_only_later_board_visitors(self):
+        g = Campaign.restore(self.evening())
+        g.act(dict(type="order", id="photo/post"))
+        state = g.act(dict(type="advance", target="step"))
+        self.assertEqual(state["inbox"][-1].get("photo"), "enquiry")
+        earlier = {e["from"] for e in g.data["log"] if e.get("photo") == "receipt_read"}
+        board = "下层换班板"
+        notice = g.act(dict(type="notice", text="请留意回执缺了拍摄年月。", postedAt=board))["board"][-1]
+        g.act(dict(type="advance", target="shift"))
+        later = {e["from"] for e in g.data["log"] if e.get("photo") == "receipt_read"
+                 and e["time"] > state["time"] and e["place"] == board}
+        readers = {n for n, p in g.people.items() if notice["id"] in p["heard"]}
+        self.assertTrue(later)
+        self.assertEqual(readers, later)
+        self.assertFalse(readers & earlier)
 
     def test_resuming_after_read_neither_repeats_nor_forgets_it(self):
         saved = self.evening()

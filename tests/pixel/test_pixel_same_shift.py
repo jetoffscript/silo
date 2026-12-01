@@ -60,7 +60,7 @@ class SameShift(unittest.TestCase):
             if not knows:
                 broker['memory']=[m for m in broker['memory'] if m['source']!=note['source']]
             self.assertLess(broker['trust']['苏牧'],broker['trust']['雪莉'])
-            fork._step()
+            rotate_to(fork,5,16)
             request=next(r for r in fork.data['relief'] if r.get('broker')=='季师傅' and r['requester']=='阿岚' and r['due']==5)
             relay=next(e for e in fork.data['log'] if e.get('because')==request['ask'])
             references.append((relay['to'],relay.get('selectionSource')))

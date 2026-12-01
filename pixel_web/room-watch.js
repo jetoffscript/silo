@@ -74,6 +74,12 @@ export function residentsHere(plan, name, people) {
     .map(({ p }) => p.name);
 }
 
+export function roomJournal(events, day, room, aliases = {}) {
+  return events.filter(e => e.day === day && e.place && (aliases[e.place] || e.place) === room
+    && (e.kind === "talk" || e.kind === "action" || (e.kind === "decision" && e.keepsakeAction === "read"))).reverse()
+    .sort((a, b) => b.time.localeCompare(a.time));
+}
+
 export class RoomWatch {
   constructor(scroll, follow) {
     this.follow = follow;
@@ -97,7 +103,15 @@ export class RoomWatch {
     this.tools.className = "room-tools";
     this.receipt = document.createElement("div");
     this.receipt.className = "room-receipt";
-    this.panel.append(this.title, this.list, this.tools, this.closeButton, this.receipt);
+    this.history = document.createElement("details");
+    this.history.className = "room-history";
+    this.history.hidden = true;
+    this.historyTitle = document.createElement("summary");
+    this.historyList = document.createElement("ol");
+    this.history.append(this.historyTitle, this.historyList);
+    this.history.ontoggle = () => this.drawHistory();
+    this.records = [];
+    this.panel.append(this.title, this.list, this.tools, this.closeButton, this.receipt, this.history);
     this.panel.onkeydown = (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -105,6 +119,32 @@ export class RoomWatch {
       }
     };
     scroll.after(this.panel);
+  }
+  observe(events, day, aliases) {
+    this.records = events;
+    this.day = day;
+    this.aliases = aliases;
+    if (this.plan) this.drawHistory();
+  }
+  drawHistory() {
+    const records = this.plan ? roomJournal(this.records, this.day, this.name, this.aliases) : [];
+    this.history.hidden = !records.length;
+    this.historyTitle.textContent = "今日现场 · " + records.length + " 条";
+    this.historyList.replaceChildren();
+    if (!this.history.open) return;
+    for (const e of records) {
+      const row = document.createElement("li");
+      const time = document.createElement("time");
+      time.textContent = e.time;
+      const entry = document.createElement("div");
+      const names = document.createElement("strong");
+      names.textContent = e.kind === "talk" ? e.from + " → " + e.to : e.from;
+      const text = document.createElement("p");
+      text.textContent = e.text;
+      entry.append(names, text);
+      row.append(time, entry);
+      this.historyList.append(row);
+    }
   }
   clearReceipt() {
     this.receipt.replaceChildren();
@@ -131,8 +171,10 @@ export class RoomWatch {
       this.tools.append(tool);
     }
     this.trigger = trigger;
+    if (this.name !== name) this.history.open = false;
     this.name = name;
     this.plan = plan;
+    this.drawHistory();
     this.last = null;
     trigger?.setAttribute("aria-expanded", "true");
     this.title.textContent = name;
@@ -178,6 +220,8 @@ export class RoomWatch {
   close(restoreFocus = false) {
     if (!this.plan) return;
     this.plan = null;
+    this.history.open = false;
+    this.drawHistory();
     this.panel.hidden = true;
     this.title.textContent = "";
     this.list.replaceChildren();
