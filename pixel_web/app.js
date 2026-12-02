@@ -2,7 +2,7 @@ import { installFieldGuide } from "./field-guide.js";
 import { mayorLesson } from "./tutorial.js?v=modal";
 import { notebookStops } from "./notebook.js";
 import { mayorMail } from "./mail-search.js";
-import { currentDeskLetters, deskLetter, pendingKeepsakes, deskContacts, namedContacts, letterOpenings, replyRequest } from "./desk-mail.js";
+import { archiveInterruption, archiveLetterOpenings, custodySummary, currentDeskLetters, deskLetter, pendingKeepsakes, deskContacts, namedContacts, letterOpenings, replyRequest } from "./desk-mail.js";
 import { appointment, eventKey, duePapers, appointmentResults } from "./reminders.js";
 import { lampBench, lampRack, publicLamps } from "./workshop.js";
 import { boardPapers } from "./bulletin.js";
@@ -35,6 +35,13 @@ function returnToPresent(){if(!encounters.event)return;const id=encounters.event
 function inspectEncounter(id,trigger){
   const event=state.events.find(e=>e.id===id);if(!event||!witnessed(event,state.map))return;
   stop();encounterTrigger=trigger;encounters.open(event,state.map,scene.frames);
+  if (event.duringWalk) {
+    const participants = new Set([event.from,event.to]);
+    const lines = state.events.filter(e => e.duringWalk && e.day === event.day && e.time === event.time &&
+      e.place === event.place && participants.has(e.from) && participants.has(e.to));
+    encounters.quote.textContent = lines.map(e => e.from + "：“" + e.text + "”").join("\n");
+    encounters.quote.style.whiteSpace = "pre-line";
+  }
 }
 const dialog = $("dialog"),
   body = $("dialog-body"),
@@ -152,7 +159,10 @@ function offerEntry(force=false){
   entryChecked=true;
   stop();
   $("entry-load").hidden=!state.canLoad;
-  $("entry-scenes").hidden=!force;
+  const sceneLink = new URLSearchParams(location.search).get("scene") === "archive";
+  $("entry-scenes").hidden = !(force || sceneLink);
+  $("entry-scenes").open = sceneLink && !force;
+  $("entry-archive").hidden = !state.sceneOpenings?.includes("archive");
   $("entry-skip").hidden=!(force || state.resumed || sessionStorage.getItem("entered-term"));
 
   $("entry-shift").hidden=!state.liveModel;
@@ -160,6 +170,7 @@ function offerEntry(force=false){
   document.body.classList.add("at-title");
 }
 $("entry-skip").onclick=dismissEntry;
+$("entry-archive").onclick=()=>act({type:"new",mode:"campaign",opening:"archive",seed:52,profiles:"varied"});
 $("entry-photo").onclick=()=>act({type:"new",mode:"campaign",opening:"photo",seed:2,profiles:"classic"});
 $("entry-photo-random").onclick=()=>act({type:"new",mode:"campaign",opening:"photo",profiles:"varied"});
 $("entry-shift").onclick=()=>state.mode==="shift" ? dismissEntry() : act({type:"new",mode:"shift",seed:2010});
@@ -170,7 +181,7 @@ $("first-rollcall").onclick=()=>act({type:"advance",target:"step"});
 function letterText(paper, className = "") {
   const paragraph = el("p", className);
   const contacts = state.mode === "campaign" && !ended() && paper.kind === "letter" && paper.to === "市长"
-    ? namedContacts(paper.text, state.people) : [];
+    ? namedContacts(paper.text, state.people, paper.mentionedResidents) : [];
   let start = 0;
   for (const contact of contacts) {
     paragraph.append(paper.text.slice(start, contact.start));
@@ -187,11 +198,12 @@ function drawDeskLetters() {
   const campaign = state.mode === "campaign" && !ended();
   const firstMorning = state.day === 1 && state.minute === 480;
   const photoRequests = state.opening === "photo" && firstMorning;
-  const letters = campaign ? currentDeskLetters(state).filter(e => !photoRequests || e.photo !== "request") : [];
+  const archive = state.startingOpening === "archive";
+  const letters = archive && campaign ? state.inbox.filter(e => e.archiveAct).slice(-1) : campaign ? currentDeskLetters(state).filter(e => !photoRequests || e.photo !== "request") : [];
   const quote = $("first-letter");
   quote.replaceChildren();
   quote.hidden = !letters.length;
-  $("first-rollcall").hidden = !(campaign && firstMorning && !photoRequests);
+  $("first-rollcall").hidden = !(campaign && firstMorning && !photoRequests && !archive);
   $("rollcall-label").textContent = state.startingOpening === "seed" ? "等来信或 09:00 点名" : "到 09:00 看点名";
   if (!letters.length) return;
   const note = deskLetter(letters);
@@ -289,7 +301,7 @@ async function act(cmd, opts = {}) {
     const editor = queuedEditor;
     queuedEditor = null;
     controls();
-    if (editor && ok && !ended()) compose(editor);
+    if (editor && ok && !ended()) compose(editor.kind, editor.recipient, editor.original);
     else if (!dialog.open && document.activeElement === document.body &&
              initialFocus?.matches("button") && initialFocus.isConnected && !initialFocus.disabled) {
       initialFocus.focus({preventScroll:true});
@@ -315,10 +327,19 @@ window.addEventListener("pagehide", rememberReadingPosition);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) rememberReadingPosition();
 });
+function setArchiveMap(expanded) {
+  document.body.classList.toggle("full-archive-map", expanded);
+  $("archive-map-size").setAttribute("aria-expanded", String(expanded));
+  $("archive-map-size").textContent = expanded ? "收起地图" : "展开地图";
+}
+$("archive-map-size").onclick = () => setArchiveMap(!document.body.classList.contains("full-archive-map"));
+
 function apply(data, reset) {
   const old = state;
   const reading = !old ? previousReading(data) : null;
   state = data;
+  document.body.classList.toggle("archive-scene", data.startingOpening === "archive");
+  if (reset) setArchiveMap(false);
   if (reset && old) guide.close();
   scene.roomWatch.clearReceipt();
   if(encounters.event&&(reset||!data.events.some(e=>e.id===encounters.event.id&&witnessed(e,data.map))))returnToPresent();
@@ -336,12 +357,16 @@ function apply(data, reset) {
     $("mail-search").open = false;
   }
   $("people-count").textContent = `${state.people.length} 位居民`;
-  const modeTitle = state.opening === "photo" ? "旧照片" : state.mode === "shift" ? "接手排班" : (state.termDays === 12 ? "十二天市长任期" : "市长任期");
+  const modeTitle = state.startingOpening === "archive" ? "档案室的合影" : state.opening === "photo" ? "旧照片" : state.mode === "shift" ? "接手排班" : (state.termDays === 12 ? "十二天市长任期" : "市长任期");
   $("mode-title").textContent = modeTitle;
   document.title = "18 号地堡 · " + modeTitle;
   $("day").textContent = `第 ${state.day} 天`;
   $("clock").textContent = state.time;
   $("brief").textContent = state.briefing;
+  const lastInstruction = state.events.findLast(e => e.archiveAct === "instruction" && e.from === "市长");
+  const sent = $("archive-instruction");
+  sent.hidden = !lastInstruction;
+  if (lastInstruction) sent.textContent = "已私下寄给" + lastInstruction.to + " · " + lastInstruction.time + "　" + lastInstruction.text;
   const morning = $("morning-lead");
   const lead = state.deskLead;
   const original = lead && state.events.find(e => e.id === lead.source);
@@ -369,9 +394,10 @@ function apply(data, reset) {
   title.textContent = state.shiftComplete
     ? "检修台到岗报告"
     : state.outcome
-      ? "任期结算"
+      ? (state.startingOpening === "archive" ? "合影结案" : "任期结算")
       : "交接备忘";
   scene.update(state.people, reset, state.map, state.day + "/" + state.time, Boolean(run && run.mode !== "play"));
+  if (reset && !reading && state.startingOpening === "archive") scene.setFloor(3, true);
   scene.setEnvironment(state.environment, state.board);
   scene.observe(state.events, state.day, state.time);
   scene.roomWatch.observe(state.events, state.day, state.placeAliases);
@@ -463,12 +489,12 @@ function drawOrders() {
       ? state.board.filter((e) => e.day === state.day && e.tag === "order")
       : [];
   const priority = state.environment?.workPriority;
-  if (priority?.eligible?.length) {
+  if (state.startingOpening !== "archive" && priority?.eligible?.length) {
     const when = priority.forDay > state.day ? "明早" : "今早";
     root.append(button("安排" + when + "检修次序", "order-choice", () => inspectStock("backlog", state.environment), "file"));
   }
   const proposalChoices = new Set();
-  for (const entry of pendingKeepsakes(state)) {
+  for (const entry of state.startingOpening === "archive" ? [] : pendingKeepsakes(state)) {
     for (const choice of entry.choices) proposalChoices.add(choice.id);
     const label = "核阅" + (entry.paper.itemName || entry.paper.from + "的署名记录");
     const review = button(label, "order-choice", () => reviewKeepsake(entry), "file");
@@ -532,18 +558,20 @@ function finishStrip() {
   monitor.append(strip);
 }
 function showOutcome() {
-  showDialog(state.opening === "photo" ? "旧照片结案" : "任期结算");
+  showDialog(state.startingOpening === "archive" ? "合影结案" : state.opening === "photo" ? "旧照片结案" : "任期结算");
   const out = state.outcome;
   if (!out) return;
   const title = el("h3", "outcome-title");
   title.append(glyph("flag"), document.createTextNode(out.title));
   body.append(title, el("p", "outcome-copy", out.text));
-  const documents = state.opening === "photo"
+  const documents = state.startingOpening === "archive"
+    ? state.inbox.filter(e => e.archiveAct && ["inventory","followup","answer"].includes(e.archiveAct)).reverse()
+    : state.opening === "photo"
     ? state.inbox.filter(e => e.photo === "enquiry" || e.photo === "receipt").reverse()
     : termDocuments(state);
   const [latest, ...related] = documents;
   if (latest) body.append(objectRecord(latest));
-  for (const account of closingAccounts(state)) {
+  for (const account of state.startingOpening === "archive" ? [] : closingAccounts(state)) {
     const item = el("details","closing-documents account-slip");
     item.append(el("summary","",account.line));
     for (const paper of account.papers) item.append(objectRecord(paper));
@@ -560,6 +588,7 @@ function showOutcome() {
     body.append(file);
   }
   const actions = el("div", "dialog-actions");
+  actions.append(button("翻开地堡秘闻", "secondary", showSecrets));
   if (state.rewindDays?.length) actions.append(button("回溯", "secondary", showRewind));
   const fork = state.crossroad;
   if (fork) {
@@ -580,10 +609,78 @@ function showOutcome() {
   );
   body.append(actions);
 }
+async function showSecrets() {
+  showDialog("地堡秘闻");
+  const mount = el("section", "secret-book");
+  body.append(mount);
+  try {
+    const res = await fetch("/api/secrets?revision=" + state.revision, {cache:"no-store"});
+    const events = await res.json();
+    if (!res.ok) throw Error(events.error);
+    if (!mount.isConnected) return;
+    const sources = new Map(events.map(e => [e.id, {...e, from:e.sender, to:e.recipient}]));
+    const toolbar = el("div", "secret-filters");
+    const topic = el("select"), day = el("select");
+    topic.setAttribute("aria-label", "秘闻范围");
+    if (events.some(e => e.archiveAct)) topic.add(new Option("档案室的合影", "archive"));
+    topic.add(new Option("所有居民", "all"));
+    day.setAttribute("aria-label", "秘闻日期");
+    if (topic.value === "archive") day.add(new Option("全部日期", "all"));
+    for (const n of [...new Set(events.map(e => e.day))].reverse()) day.add(new Option("第 " + n + " 天", n));
+    const summary = el("p", "custody-summary");
+    const detailLabel = el("label", "secret-detail-toggle"), detail = el("input");
+    detail.type = "checkbox";
+    detailLabel.append(detail, document.createTextNode("包括路上足迹"));
+    const list = el("ol", "secret-entries");
+    function draw() {
+      const archive = topic.value === "archive";
+      detailLabel.hidden = !archive;
+      summary.hidden = !archive;
+      const cutoff = day.value === "all" ? Infinity : Number(day.value);
+      summary.textContent = archive ? custodySummary(events.filter(e => e.day <= cutoff)) : "";
+
+      list.replaceChildren();
+      for (const e of events.filter(e => (day.value === "all" || e.day === Number(day.value)) && (topic.value === "all" || e.archiveAct))) {
+        if (archive && !detail.checked && ["depart","arrive"].includes(e.archiveAct)) continue;
+        const row = el("li", e.mayorSaw ? "public-entry" : "private-entry");
+        const heading = el("header");
+        heading.append(el("time", "", day.value === "all" ? "第" + e.day + "天 " + e.time : e.time), el("small", "", e.mayorSaw ? "市长可见" : "居民私下"));
+        row.append(heading, el("strong", "", e.sender + (e.recipient && e.recipient !== e.sender ? " → " + e.recipient : "")), el("p", "", e.text));
+        if (archive) showSource(row, e, sources);
+        if (e.choiceRoute || e.decisionMail?.length) {
+          const letters = el("details", "secret-basis");
+          letters.append(el("summary", "", "当时怎样选的"));
+          if (e.choiceRoute) letters.append(el("p", "", e.choiceRoute + " · " + (e.options || []).join(" / ")));
+          if (e.modelAnswer) letters.append(el("p", "", "模型原答：“" + e.modelAnswer + "”"));
+          for (const letter of e.decisionMail || []) letters.append(el("p", "", letter.谁写的 + "：“" + letter.原话 + "”"));
+          row.append(letters);
+        }
+        if (!ended() && !e.mayorSaw && state.people.some(p => p.name === e.sender)) {
+          row.append(button("写信问" + e.sender, "small-quiet", () => compose("letter", e.sender)));
+        }
+        list.append(row);
+      }
+      if (!list.children.length) list.append(el("li", "", "这天还没有相关记录。"));
+    }
+    detail.onchange = day.onchange = topic.onchange = draw;
+    toolbar.append(topic, day, detailLabel);
+    mount.append(toolbar, summary, list);
+    draw();
+  } catch (error) {
+    mount.textContent = error.message || "暂时无法翻阅。";
+  }
+}
+$("secrets").onclick = showSecrets;
 function showRewind() {
   showDialog("回溯");
-  body.append(el("p", "dialog-hint", "从这天早上重新决定。之后的信件、签单和居民记忆会一起撤回，手动存档会保留。"));
+  body.append(el("p", "dialog-hint", "点一条决定，回到发出之前；也可从早晨重来。此后的信件、行动和记忆会撤回。"));
   const actions = el("div", "dialog-actions");
+  for (const mark of state.rewindDecisions || []) {
+    const label = "第" + mark.day + "天 " + mark.time + " · " + mark.label;
+    actions.append(button(label, "secondary rewind-choice", () => act(
+      {type:"rewind", decision:mark.id}, {close:true, message:"已回到这条决定发出之前。"}
+    )));
+  }
   for (const day of state.rewindDays) {
     const label = (day === state.day ? "今天" : "昨天") + " · 第 " + day + " 天 08:00";
     const choice = button(label, "secondary", () => act(
@@ -596,12 +693,14 @@ function showRewind() {
 }
 function controls() {
   if (!state) return;
+  $("secrets").hidden = state.mode !== "campaign";
+  $("secrets").disabled = pending || lesson.active;
   const over = ended() || (state.mode === "shift" && state.liveModel === false);
   $("open-guide").disabled = pending;
   $("save").disabled = pending;
   $("rewind").hidden = state.mode !== "campaign" || !state.rewindDays;
   $("rewind").disabled = pending || !state.rewindDays?.length;
-  $("rewind").title = state.rewindDays?.length ? "回到今天或昨天的早上" : "从下一个早晨开始记录";
+  $("rewind").title = state.rewindDays?.length ? "重做今天或昨天的决定" : "从下一个早晨开始记录";
   $("first-rollcall").disabled=pending||over;
   $("entry-skip").disabled=pending;
   $("load").disabled = pending || !state.canLoad;
@@ -615,8 +714,6 @@ function controls() {
     "#orders button,button[data-busy],#dialog-body button[type=submit]",
   ))
     b.disabled = pending || (b.hasAttribute("data-world") && over);
-  $("step").title = state.opening === "photo" ? "推进到下一件市长能看见的事"
-    : state.mode === "campaign" ? "推进到下一件可见事件或值班节点" : "推进一个时段";
   $("fast-incident").hidden = !["formal","tutorial"].includes(state.startingOpening);
   $("fast-incident").disabled = pending || over;
   $("fast-day").hidden = state.mode === "shift" || state.opening === "photo";
@@ -664,13 +761,14 @@ function start(mode) {
   scene.running = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   scene.draw();
   controls();
+  const quarterClock = ["formal","tutorial","photo","archive"].includes(state.startingOpening);
   async function tick() {
     if (run !== token) return;
     const prev = stamp(state);
-    const previousMail = mode === "play" ? new Set(state.inbox.map(e => e.id)) : null;
+    const previousMail = new Set(state.inbox.map(e => e.id));
     const previousBulletins = new Set(state.board.map((item) => item.id));
     const previousChoices = new Set((state.proposals || []).flatMap((p) => p.choices?.length ? [p.source] : []));
-    if (!(await act({ type: "advance", target: "step" }, { continuous: true })))
+    if (!(await act({ type: "advance", target: quarterClock ? "quarter" : "step" }, { continuous: true })))
       return;
     if (run !== token) return;
     const t = stamp(state);
@@ -692,7 +790,14 @@ function start(mode) {
       toast(incoming.from + "有一份提案等你答复。也可以继续推进。");
       return;
     }
-    const request = previousMail && replyRequest(state, previousMail);
+    const archiveRequest = archiveInterruption(state, previousMail);
+    if (archiveRequest && !ended()) {
+      stop();
+      chooseTab("inbox");
+      toast(archiveRequest.from + "来信询问照片保管办法，时钟已暂停。");
+      return;
+    }
+    const request = mode === "play" && replyRequest(state, previousMail);
     if (request && !ended()) {
       stop();
       chooseTab("inbox");
@@ -741,13 +846,13 @@ function start(mode) {
       stop();
       return;
     }
-    timer = setTimeout(tick, Math.max(scene.remaining(),mode === "play" ? 1200 : 260));
+    timer = setTimeout(tick, Math.max(scene.remaining(),mode === "play" ? (quarterClock ? 5000 : 1200) : 260));
   }
-  timer = setTimeout(tick, mode === "play" ? 400 : 150);
+  timer = setTimeout(tick, mode === "play" ? (quarterClock ? 5000 : 400) : 150);
 }
 $("play").addEventListener("click", () => (run ? stop() : start("play")));
 $("step").addEventListener("click", () =>
-  act({ type: "advance", target: "step" }),
+  act({ type: "advance", target: "step", follow: selected || undefined }),
 );
 $("fast").addEventListener("click", () => lesson.active ? act({type:"advance",target:"shift"}) : start("shift"));
 $("fast-incident").onclick=()=>act({type:"advance",target:"incident"});
@@ -967,6 +1072,19 @@ function followed(e) {
   return [e.from, e.to, e.audience, e.signers].some((group) => list(group).includes(selected));
 }
 function drawRecords() {
+  const talk = selected && state.events.findLast(e => e.day === state.day && followed(e) && witnessed(e, state.map));
+  const listen = $("follow-talk");
+  listen.hidden = !talk;
+  if (talk) {
+    listen.textContent = talk.time + " · 听" + selected + "的交谈";
+    listen.onclick = () => inspectEncounter(talk.id, listen);
+  }
+  const stepLabel = $("step").querySelector("span:last-child");
+  const waitForMail = state.startingOpening === "archive" && state.perspective === "mayor";
+  stepLabel.textContent = selected ? "看" + selected + "下一步" : waitForMail ? "等消息" : "一步";
+  $("step").title = selected ? "推进到" + selected + "的下一条可见记录或次日"
+    : waitForMail ? "等合影来信，或停在仍来得及改决定的时刻" : state.opening === "photo" ? "推进到下一件市长能看见的事"
+    : state.mode === "campaign" ? "推进到下一件可见事件或值班节点" : "推进一个时段";
   const tabs = $("tabs");
   const activeTab = document.activeElement?.dataset.recordTab;
   tabs.replaceChildren();
@@ -1152,7 +1270,7 @@ function compose(kind, recipient = "", original = null) {
   if (ended()) return;
   if (pending) {
     if (run && !queuedEditor) {
-      queuedEditor = kind;
+      queuedEditor = {kind, recipient, original};
       stop();
       toast("当前一步结算后打开" + (kind === "letter" ? "信纸。" : "通告。"));
     }
@@ -1183,7 +1301,9 @@ function compose(kind, recipient = "", original = null) {
         "dialog-hint",
         state.mode === "shift"
           ? "通告将以市长名义贴在中层农场门口。排班须在办公桌单独签发。"
-          : "通告由市长署名张贴。排班须在办公桌单独签发。",
+          : state.startingOpening === "archive"
+            ? "通告会署上你的名字。走到所选楼层换班板的居民才会亲自读到。"
+            : "通告由市长署名张贴。排班须在办公桌单独签发。",
       ),
     );
   }
@@ -1194,14 +1314,15 @@ function compose(kind, recipient = "", original = null) {
       boardSite.add(new Option(place, place));
     }
     f.append(label("张贴地点", boardSite));
-    if (state.opening !== "photo" && (state.day < 9 || (state.day === 9 && state.minute < 19 * 60))) {
+    const lastEvening = state.termDays - 1;
+    if (state.startingOpening !== "archive" && state.opening !== "photo" && (state.day < lastEvening || (state.day === lastEvening && state.minute < 19 * 60))) {
       tableFold = el("details", "mail-forward");
       tableFold.append(el("summary", "", "约居民下班碰头"));
       tablePlace = el("select");
       for (const place of ["中层食堂", "下层工具间", "上层资料室"]) tablePlace.add(new Option(place, place));
       tableDay = el("select");
       if (state.minute < 19 * 60) tableDay.add(new Option("今天 19:00", state.day));
-      if (state.day < 9) tableDay.add(new Option("明天 19:00", state.day + 1));
+      if (state.day < lastEvening) tableDay.add(new Option("明天 19:00", state.day + 1));
       tableFold.append(label("碰头地点", tablePlace), label("开始时间", tableDay));
       f.append(tableFold);
     }
@@ -1248,7 +1369,9 @@ function compose(kind, recipient = "", original = null) {
   f.append(label(isMail ? "信件正文" : "通告正文", text));
   if (isMail && state.mode === "campaign") {
     const starters = el("div", "letter-starters");
-    for (const idea of letterOpenings(state.opening, original, state.inbox)) {
+    const ideas = state.startingOpening === "archive" || original?.archiveAct
+      ? archiveLetterOpenings(state, original) : letterOpenings(state.opening, original, state.inbox);
+    for (const idea of ideas) {
       const draft = button(idea.label, "small-quiet", () => {
         if (text.value) return;
         text.value = idea.text;
@@ -1585,6 +1708,16 @@ function inspectStock(kind, env) {
     );
 }
 scene.onInspectRoom = name => guide.sawRoom(name);
+scene.roomActions = name => {
+  if (name !== "上层档案室" || !state?.inbox.some(e => e.archiveAct === "opening")) return [];
+  return [{ label:"翻保管登记", inspect:() => {
+    showDialog("合影保管登记");
+    const entries = state.events.filter(e => e.archiveAct &&
+      (e.from === "市长" && e.to === "档案值班员" || e.from === "档案值班员" && e.to === "市长"));
+    for (const entry of entries) body.append(objectRecord(entry));
+    if (!ended()) body.append(button("写信问值班员", "secondary", () => compose("letter", "档案值班员")));
+  }}];
+};
 scene.onInspect=(kind,floor)=>{
   if (kind === "lamp-rack" || kind === "bench-lamps") {
     inspectLamps(kind);
@@ -1616,7 +1749,6 @@ scene.onInspect=(kind,floor)=>{
 function objectRecord(e){const quote=el("blockquote","object-record");quote.append(letterText(e),el("footer","",e.from+"　　第 "+e.day+" 天 "+e.time));return quote;}
 function newGame(initial = state?.mode || "campaign") {
   if (pending) return;
-  if(!$("entry").hidden)dismissEntry();
   showDialog("新开局");
   let mode = state.liveModel === false ? "campaign" : initial;
   const f = el("form"),
@@ -1629,6 +1761,7 @@ function newGame(initial = state?.mode || "campaign") {
   opening.add(new Option("正式开始", "formal"));
   opening.add(new Option("新手教学", "tutorial"));
   opening.add(new Option("旧版随机场景", "seed"));
+  if (state.sceneOpenings?.includes("archive")) opening.add(new Option("档案室的合影 · 两天试玩", "archive"));
   opening.add(new Option("旧照片 · 十分钟试玩", "photo"));
   opening.add(new Option("常规交班 · 蓄水四格", "routine"));
   opening.add(new Option("旧机房交班 · 两张待修工签", "oldworks"));

@@ -146,6 +146,8 @@ def encounters(routes):
                 pair=tuple(sorted((a,b)))
                 if pair in seen or (tick>=len(walked[a]) and tick>=len(walked[b])):
                     continue
+                if all(tick >= len(walked[n]) or walked[n][tick] == walked[n][tick - 1] for n in pair):
+                    continue
                 seen.add(pair)
                 yield *pair,tick,point((f,x,y))
 

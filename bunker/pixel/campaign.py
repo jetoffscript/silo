@@ -23,7 +23,7 @@ from bunker.pixel.equipment import inspect_with_lamp
 from bunker.pixel import waterwork as pixel_waterwork
 from bunker.pixel import walk as pixel_walk
 from bunker.pixel.perspective import visible_to_mayor
-from bunker.pixel import keepsake_consent, keepsakes
+from bunker.pixel import archive_loan, break_walk, keepsake_consent, keepsakes
 from bunker.pixel import photo as pixel_photo
 from bunker.pixel import checkin as pixel_checkin
 from bunker.pixel import whereabouts as pixel_whereabouts
@@ -110,7 +110,7 @@ class Campaign:
                  resident_tables=True, negotiated_relief=True, everyday_walks=None, profiles="classic"):
         if opening is None:
             opening = 'rupture' if seed % 8 == 7 else 'routine'
-        if opening not in ('formal', 'tutorial', 'seed', 'routine', 'rupture', 'oldworks', 'photo') or (opening == 'oldworks' and map_version < 3):
+        if opening not in ('formal', 'tutorial', 'archive', 'seed', 'routine', 'rupture', 'oldworks', 'photo') or (opening == 'oldworks' and map_version < 3):
             raise ValueError('请选择上任时的地堡状况。')
         if profiles not in ("classic", "varied"):
             raise ValueError("无法识别居民属性配置。")
@@ -175,8 +175,9 @@ class Campaign:
                 'shift': '',
                 'heard': [],
             }
-        if opening in ("formal", "tutorial"):
-            self.data.update(workIntake=[], termDays=12, quietDays=2 if opening == "tutorial" else 1, water=6)
+        if opening in ("formal", "tutorial", "archive"):
+            self.data.update(workIntake=[], termDays=2 if opening == "archive" else 12,
+                             quietDays=2 if opening == "tutorial" else 1, water=6)
         if opening == "seed":
             self.data["workIntake"] = []
             condition = self._roll("地堡", "上一班交接", hour=8)
@@ -200,6 +201,8 @@ class Campaign:
             pixel_photo.open_case(self)
         else:
             self._morning()
+        if opening == "archive":
+            archive_loan.open_case(self)
         pixel_whereabouts.stamp(self)
 
     @property
@@ -318,6 +321,9 @@ class Campaign:
 
     def _move(self, name, place, activity):
         p = self.people[name]
+        if p.get('breakTrip', {}).get('archiveSource'):
+            # A scheduled job can interrupt an errand. The resident must route again from here.
+            del p['breakTrip']
         if p['place'] != place:
             occupied = [other['route'][-1] for n, other in self.people.items() if n != name]
             destination = arrive(name, place, occupied, self.data['mapVersion'])
@@ -371,7 +377,9 @@ class Campaign:
             elif e.get('keepsakeAction') == 'post':
                 keepsakes.read(self, name, e)
             elif e['tag'] in ('notice','table_poster'):
-                self._action(name, f"读到{e['from']}署名的通告：“{shorten(e['text'], 80)}”")
+                archive_read = e['from'] == MAYOR and archive_loan.read_notice(self, name, e)
+                if not archive_read:
+                    self._action(name, f"读到{e['from']}署名的通告：“{shorten(e['text'], 80)}”")
                 pixel_gathering.read_and_relay(self, name, e)
                 if e['tag'] == 'notice' and not e.get('keepsakeAction'):
                     keepsake_consent.after_read(self, name, e)
@@ -508,8 +516,11 @@ class Campaign:
             current = next((self.people[n]['assignment'] for n in LOAN if self.people[n]['assignment']), '')
             available = [k for k in available if k not in ('one', 'extend') or (current and k != current)]
             labels.update(one='撤回续借，今晚归还借班人员', extend='延长已点名借班，晚班继续留台')
+        archive_options = archive_loan.choices(self)
+        if self.starting_opening == 'archive':
+            return archive_options
         options = [{'id': k, 'label': labels[k]} for k in available]
-        return options + [choice for row in proposal_rows(self) for choice in row['choices']] + keepsakes.orders(self)
+        return archive_options + options + [choice for row in proposal_rows(self) for choice in row['choices']] + keepsakes.orders(self)
 
     def _order(self, key):
         if "photo" in self.data:
@@ -518,6 +529,9 @@ class Campaign:
         if key not in offered:
             raise ValueError('这张调度单当前不能签发。')
         d = self.data
+        if key.startswith('archive/'):
+            archive_loan.instruction(self, key.split('/')[1])
+            return
         if key.startswith('keepsake/'):
             _, item, action = key.split('/')
             keepsakes.file_entry(self, item, action, BOARDS)
@@ -593,6 +607,10 @@ class Campaign:
             errand = physical_request(text, p['place'])
             grounded = pixel_photo.testimony(self, n, text, chain[0] if chain else None) if "photo" in self.data else None
             outlook = pixel_outside.opinion(self, n, text, chain, keepsakes.ITEMS) if "photo" not in self.data else None
+            if grounded is None:
+                grounded = archive_loan.reply(self, n, msg, chain)
+                if grounded:
+                    paper.setdefault('archiveAct', 'question')
             if outlook:
                 grounded = outlook[:2]
             if grounded is None:
@@ -670,6 +688,8 @@ class Campaign:
                         answer, origin = result.strip()[:2000], self.model_label
             self.data['reply_backend'] = origin
             letter = self._letter(n, MAYOR, answer)
+            if paper and paper.get('archiveAct'):
+                letter['archiveAct'] = 'answer'
             letter['backend'] = origin
             if outlook:
                 letter.update(outlook[2])
@@ -679,6 +699,10 @@ class Campaign:
                 letter['replyTo'] = msg['source']
             if grounded and grounded[1]:
                 letter['because'] = grounded[1]
+                if letter.get('archiveAct') == 'answer':
+                    basis = self.data['log'][int(grounded[1][1:])-1]
+                    letter['mentionedResidents'] = [who for who in dict.fromkeys((basis['from'],basis['to']))
+                                                    if who in self.people and who != n and who in answer]
 
     def _loan_attends(self, name):
         p = self.people[name]
@@ -701,7 +725,7 @@ class Campaign:
                 crew.append(n)
                 if self.data['backlog']:
                     self._move(n, '下层检修台', f'在台前拆检{batch}')
-                    attendance = self._action(n, f'借调点名到场，照首张工签为{batch}领工具。', 'worked')
+                    attendance = self._action(n, f'已到检修台，领了工具，准备检修{batch}。', 'worked')
                 else:
                     self._move(n, '下层检修台', '按排班签到，工件架已空')
                     attendance = self._action(n, '借调点名到场，工件架空着，只签了到场簿。', 'bench_attendance')
@@ -1189,10 +1213,35 @@ class Campaign:
         return self.day, min(h for h in (*HOURS, *shift_hours(self), *pixel_gathering.hours(self), *keepsakes.hours(self)) if h > self.hour)
 
     def _step(self):
+        yesterday = self.day
+        start = len(self.data['log'])
+        self._advance_clock()
+        if ('archiveLoan' not in self.data and self.starting_opening == 'formal' and
+                self.day > 1 and self.minute == 9 * 60 and archive_loan.available(self, '档案值班员') and
+                self._roll('档案室', '收到合影') < 16 and not self.data['outcome']):
+            archive_loan.open_case(self)
+        if case := self.data.get('archiveLoan'):
+            archive_loan.read_relays(self, case, self.data['log'][start:])
+        archive_loan.tick(self)
+        if self.day != yesterday and (listener := getattr(self, 'on_morning', None)):
+            listener(self)
+
+    def _advance_clock(self):
         next_day, next_hour = self._next_node()
         departure_minute = self.minute if self.day == next_day else 0
         next_moment = pixel_delegation.when(next_day, next_hour * 60)
         replies = [m["replyAt"] for m in self.data["pending"] if "replyAt" in m]
+        if self.data.get('quietDays'):
+            replies.extend(r['due'] for r in self.data['delegations'] if r['status'] == 'scheduled')
+        if self.data.get('quietDays') and self.day == next_day:
+            quarter = (self.minute // 15 + 1) * 15
+            due = min(replies, default=next_moment)
+            boundary = min(next_hour * 60, quarter, due % 1440 if due < next_moment else next_hour * 60)
+            if boundary < next_hour * 60 and pixel_delegation.when(self.day, boundary) < due:
+                break_walk.advance(self, boundary)
+                return
+            if self.minute < boundary - 1:
+                break_walk.advance(self, boundary - 1)
         if replies and min(replies) < next_moment:
             due = min(replies)
             self.data["day"] = due // 1440 + 1
@@ -1249,11 +1298,16 @@ class Campaign:
         pixel_correspondence.send_receipts(self)
         if self.hour == 16 and (listener := getattr(self, 'on_civic_meeting', None)):
             listener(self)
-        if self.hour == HOURS[0] and (listener := getattr(self, 'on_morning', None)):
-            listener(self)
+
 
     def _walking_encounters(self, views, departure_minute=0):
         routes = {n: p['route'] for n, p in self.people.items()}
+        # A scheduled shift has a common arrival deadline. Shorter trips
+        # leave later; stationary residents keep their tile throughout.
+        if self.data.get('quietDays'):
+            longest = max(map(len, routes.values()))
+            routes = {n: [path[0]] * (longest - len(path)) + path if len(path) > 1 else path
+                      for n, path in routes.items()}
         limit = max(map(len, routes.values()))
         busy = set()
         occupied = []
@@ -1272,7 +1326,7 @@ class Campaign:
         for a, b, tick, point in contacts:
             if a in busy or b in busy:
                 continue
-            if speak_on_walk(self, (a, b), views, moment(tick), tick, point, map_data):
+            if speak_on_walk(self, (a, b), views, moment(tick), tick, point, map_data, paths=routes):
                 busy.update((a, b))
                 occupied.append((tick, point))
                 if len(busy) >= (4 if self.day == 1 else 2):
@@ -1281,7 +1335,7 @@ class Campaign:
             for a, b, tick, point in contacts:
                 if a in busy or b in busy or pixel_walk.crowded(tick, point, occupied):
                     continue
-                if pixel_walk.exchange(self, (a, b), views, moment(tick), tick, point, map_data):
+                if pixel_walk.exchange(self, (a, b), views, moment(tick), tick, point, map_data, paths=routes if self.data.get('quietDays') else None):
                     busy.update((a, b))
                     occupied.append((tick, point))
 
@@ -1373,7 +1427,7 @@ class Campaign:
                     ):
                         break
                 return self.snapshot()
-            if target not in ('step', 'shift', 'day'):
+            if target not in ('step', 'shift', 'day', 'quarter'):
                 raise ValueError('没有这个时间节点。')
             if 'photo' in d:
                 pixel_photo.advance(self,target,BOARDS)
@@ -1382,6 +1436,24 @@ class Campaign:
             shift_day = start + (self.minute >= 18 * 60)
             offset = len(d['log'])
             self._step()
+            if (target == 'step' and self.starting_opening == 'archive' and perspective == 'mayor'
+                    and not command.get('follow')):
+                while (self.day == start and not d['outcome']
+                       and not (self.day == 1 and self.minute in (705, 945))
+                       and not any(e['to'] == MAYOR and (e.get('archiveAct') or e.get('replyTo'))
+                                   for e in d['log'][offset:])):
+                    self._step()
+                return self.snapshot()
+            if target == 'step' and d.get('quietDays'):
+                watch = command.get('follow')
+                def noteworthy(e):
+                    if perspective == 'mayor' and not visible_to_mayor(e):
+                        return False
+                    return (watch in (e['from'], e['to']) if watch else
+                            visible_to_mayor(e) if perspective == 'mayor' else True)
+                while not d['outcome'] and self.day == start and not any(noteworthy(e) for e in d['log'][offset:]):
+                    self._step()
+                return self.snapshot()
             while (target == 'step' and perspective == 'mayor' and self.hour in (13, 15)
                    and not any(visible_to_mayor(e) for e in d['log'][offset:])):
                 self._step()
@@ -1447,6 +1519,8 @@ class Campaign:
                     pixel_gathering.register(self, table, e, text)
                 if target != '三层换班板':
                     e.update(postedAt=target, to=target)
+                if 'archiveLoan' in d and re.search(r'合影|照片|原件', text):
+                    e['archiveAct'] = 'clarification'
                 self._promise(text, e['id'])
         else:
             raise ValueError('未知任期操作。')
@@ -1478,6 +1552,19 @@ class Campaign:
                         else '今天试着给一位居民写信，再推进时间看回信。也可以继续旁观。') + briefing
         if self.hour < 9 and any(p['assignment'] for p in self.people.values()):
             briefing += f"现行借班单到第{d['loan_end']}天晚班。"
+        if self.starting_opening == 'archive':
+            if d['outcome']:
+                briefing = '本次交班已结束。翻开秘闻看居民的经过，或回溯到你发出某条决定之前。'
+            elif self.day == 1 and self.time == '11:45':
+                briefing = '午休快到了。档案值班员会在午休安排这件事，现在仍可以交代保管办法。'
+            elif self.day == 1 and self.time == '15:45':
+                briefing = '还有一刻钟就到安排外借的截止时间。你仍可写信追问或要求归还，18:00 收清点信。'
+            elif self.day == 1 and self.hour < 12:
+                briefing = '你是市长。明晚交班前，试着弄清谁见过原件、原件有没有按约保管。现在你可以下指令、回信，或等消息。'
+            elif self.day == 1:
+                briefing = '18:00 清点原件。你可以写信问当事人，也可以让居民自行安排。'
+            else:
+                briefing = '今天是最后一天。你可以追问昨天的事、公开澄清，或等到 18:00 结案。'
         backend = '本地居民规则 · 私信可用' + self.model_label if self.responder else '本地居民规则 · 私信按本人经历答复'
         if self.responder and d['reply_backend']:
             backend = '本地居民规则 · 最近私信回信使用' + d['reply_backend']
@@ -1502,7 +1589,7 @@ class Campaign:
                 'proposals': proposal_rows(self),
                 'outcome': d['outcome'],
                 'briefing': briefing,
-                'deskLead': None if 'photo' in d else morning_lead(self, self.today_work()[0]),
+                'deskLead': None if self.starting_opening == 'archive' or 'photo' in d else morning_lead(self, self.today_work()[0]),
                 'backend': backend,
                 'nextShift': next_shift,
                 'awaitingPhotoChoice': 'photo' in d and not d['photo'].get('filing') and (not d['photo']['venue'] or self.hour == 18),
@@ -1522,6 +1609,8 @@ class Campaign:
         game.model_label = "本机模型"
         game.data = deepcopy(state)
         game.data['version'] = 2
+        if game.starting_opening == 'archive':
+            game.data['termDays'] = 2
         if ('photo' in game.data and game.day == 1 and game.data.get('outcome')
                 and 'filing' not in game.data['photo'] and 'paper' in game.data['photo']):
             published = next((e for e in game.data['log'] if e.get('photo') == 'published'), None)

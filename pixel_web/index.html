@@ -10,8 +10,8 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23e3b45d' d='M0 0h16v16H0z'/%3E%3Cpath fill='%23232622' d='M3 4h10v2H3zm0 3h10v2H3zm0 3h10v2H3z'/%3E%3C/svg%3E"
     />
     <title>18 号地堡 · 市长任期</title>
-    <link rel="stylesheet" href="/style.css?v=guided" />
-    <script type="module" src="/app.js?v=modal"></script>
+    <link rel="stylesheet" href="/style.css?v=archive" />
+    <script type="module" src="/app.js?v=archive"></script>
   </head>
   <body class="at-title">
     <header class="masthead">
@@ -26,6 +26,7 @@
           </div>
         </div>
         <nav class="file-menu" aria-label="游戏档案">
+          <button id="secrets" class="quiet" hidden title="暂停，翻阅居民的私下经历"><span data-icon="log"></span>地堡秘闻</button>
           <button id="rewind" class="quiet" hidden disabled><span data-icon="time"></span>回溯</button>
           <button id="save" class="quiet" disabled>
             <span data-icon="save"></span>存档</button
@@ -47,7 +48,8 @@
             <button id="entry-campaign" data-busy>直接开始</button>
           </div>
           <button id="entry-skip" class="small-quiet" hidden>返回当前地堡</button>
-          <details id="entry-scenes" hidden><summary>单独试玩一个场景</summary><div class="entry-photo">
+          <details id="entry-scenes" hidden><summary>单独试玩一个场景</summary>
+            <button type="button" id="entry-archive" class="entry-option" data-busy><span class="entry-icon" data-icon="file"></span><span><strong>档案室的合影</strong><small>两天试玩 · 由你决定照片能否外借。</small></span></button><div class="entry-photo">
               <button type="button" id="entry-photo" class="entry-option" data-busy><span class="entry-icon" data-icon="file"></span><span><strong>旧照片</strong><small>经典开局 · 为一张合影安排核对地点。</small></span></button>
               <button type="button" id="entry-photo-random" class="entry-variant" data-busy aria-label="随机开启旧照片">随机开局</button>
             </div>
@@ -64,6 +66,7 @@
               <span class="section-icon" data-icon="layers"></span>地堡平面图
             </h2>
             <div class="map-head-actions">
+              <button type="button" id="archive-map-size" class="small-quiet" aria-expanded="false" aria-controls="scene">展开地图</button>
               <button type="button" id="open-guide" class="small-quiet" aria-controls="field-guide" aria-expanded="false">新手指引</button>
               <button
                 id="names"
@@ -85,7 +88,7 @@
             <p id="guide-copy" aria-live="polite"></p>
             <button type="button" id="guide-next" class="small-quiet"></button>
           </section>
-          <div class="floor-controls"><nav id="floor-switch" aria-label="查看楼层"></nav><button type="button" class="small-quiet" id="replay-path" title="重看上一时段的脚步" disabled><span data-icon="eye"></span>重看行程</button></div>
+          <div class="floor-controls"><nav id="floor-switch" aria-label="查看楼层"></nav><button type="button" id="follow-talk" class="small-quiet" hidden></button><button type="button" class="small-quiet" id="replay-path" title="重看上一时段的脚步" disabled><span data-icon="eye"></span>重看行程</button></div>
           <div class="map-scroll">
             <div id="scene">
               <canvas
@@ -133,7 +136,7 @@
             </article>
             <section class="order-section">
               <h3><span data-icon="stamp"></span>正式指令</h3>
-              <div id="orders"></div><button type="button" id="first-rollcall" class="secondary" hidden><span data-icon="step"></span><span id="rollcall-label">到 09:00 看点名</span></button>
+              <p id="archive-instruction" hidden></p><div id="orders"></div><button type="button" id="first-rollcall" class="secondary" hidden><span data-icon="step"></span><span id="rollcall-label">到 09:00 看点名</span></button>
             </section>
             <div class="compose-actions">
               <button id="notice" class="secondary">
@@ -175,7 +178,7 @@
       <header><small></small><button class="lesson-skip">退出指引</button></header>
       <h2></h2><p></p><button class="lesson-next"></button>
     </aside>
-    <dialog id="dialog">
+    <dialog id="dialog" aria-labelledby="dialog-title">
       <div class="dialog-head">
         <h2 id="dialog-title"></h2>
         <button id="dialog-close" class="icon-btn" aria-label="关闭">

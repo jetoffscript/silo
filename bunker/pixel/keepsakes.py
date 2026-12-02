@@ -161,7 +161,10 @@ def lunch(game):
                      because=c['introduction'])
         return
 
-    key, peer, walk = meeting(game)
+    meeting_now = meeting(game)
+    if not meeting_now:
+        return
+    key, peer, walk = meeting_now
     walk_up(game, walk)
     c = game.data['keepsakes'][key]
     n = c['owner']

@@ -1,5 +1,7 @@
 """Local browser game launcher. One serialized world per process."""
 import argparse
+import base64
+import zlib
 import fcntl
 from importlib.util import find_spec
 import time
@@ -20,7 +22,7 @@ from bunker.pixel.game import ROOT, Shift, ROSTER
 from bunker.pixel import jobs as pixel_jobs
 from bunker.pixel.facilities import facility_records
 from bunker.pixel.space import MAP_VERSION
-from bunker.pixel.perspective import mayor_view
+from bunker.pixel.perspective import mayor_view, visible_to_mayor
 from bunker.pixel.mail import compose
 from bunker.pixel import choice as pixel_choice
 from bunker.pixel.campaign import Campaign
@@ -83,6 +85,7 @@ class Session:
         self.path = path
         self.crossroad = None
         self.mornings = []
+        self.decisions = []
         self.live_model = not offline
         self.model = Residents(endpoint) if self.live_model else None
         self.model_label = "模型 API · " + endpoint.model if endpoint else "本机模型"
@@ -141,7 +144,28 @@ class Session:
         if self.crossroad and snapshot.get('outcome'):
             crossroad = {k:v for k,v in self.crossroad.items() if k != 'world'}
         days = [morning['day'] for morning in reversed(self.mornings)] if isinstance(self.world, Campaign) else []
-        return dict(snapshot, crossroad=crossroad, rewindDays=days, liveModel=self.live_model, resumed=self.resumed, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
+        decisions = [{k:v for k,v in mark.items() if k != 'checkpoint'} for mark in reversed(self.decisions)]
+        return dict(snapshot, sceneOpenings=['archive'], rewindDecisions=decisions, crossroad=crossroad, rewindDays=days, liveModel=self.live_model, resumed=self.resumed, perspective=self.perspective, revision=self.rev, canLoad=self.path.is_file())
+
+    def secret_history(self, revision):
+        if revision != self.rev:
+            raise StaleWindow('现场已更新，请重新翻阅。')
+        if not isinstance(self.world, Campaign):
+            raise ValueError('请先开启市长任期。')
+        rows = []
+        for e in sorted(self.world.data['log'], key=lambda e: (e['day'], e['time'])):
+            row = dict(id=e['id'], day=e['day'], time=e['time'], text=e['text'],
+                       sender=e['from'], recipient=e['to'], kind=e['kind'], archiveAct=e.get('archiveAct'),
+                       mayorSaw=visible_to_mayor(e))
+            row.update({k:e[k] for k in ('place', 'because', 'replyTo') if e.get(k)})
+            if e.get('archiveAct') == 'choice':
+                row['decisionMail'] = deepcopy(e['inputs']['我收到的消息'])
+                row['choiceRoute'] = e.get('choiceRoute', e.get('choiceMethod'))
+                row['options'] = e['inputs']['可选行动']
+                if 'modelAnswer' in e:
+                    row['modelAnswer'] = e['modelAnswer']
+            rows.append(row)
+        return rows
 
     def notebook(self, name, revision):
         if self.perspective != 'observer':
@@ -159,6 +183,7 @@ class Session:
         else:
             world = self.attach_residents(Campaign.restore(data['world']))
             mornings = data.get('mornings', [])
+        self.decisions = data.get("decisions", [])
         self.mornings = mornings
         self.crossroad = data.get('crossroad')
         return world
@@ -173,6 +198,7 @@ class Session:
         return world
 
     def remember_morning(self, world):
+        self.decisions = [m for m in self.decisions if m["day"] >= world.day - 1]
         yesterday = [morning for morning in self.mornings if morning['day'] == world.day - 1]
         self.mornings = yesterday + [world.dump()]
 
@@ -188,8 +214,8 @@ class Session:
         self.crossroad = dict(kind=kind, label=reason, day=world.day, hour=world.hour, world=world.dump())
 
     def dump(self):
-        return dict(mode='shift' if isinstance(self.world, Shift) else 'campaign',world=self.world.dump(),
-                    crossroad=self.crossroad, mornings=self.mornings)
+        return dict(mode='shift' if isinstance(self.world, Shift) else 'campaign',world=self.world.dump(), perspective=self.perspective,
+                    crossroad=self.crossroad, mornings=self.mornings, decisions=self.decisions)
 
     def action(self, cmd):
         if not isinstance(cmd,dict):
@@ -206,7 +232,7 @@ class Session:
                 raise ValueError('请输入 1 至 2000 字。')
             if kind=='letter' and cmd.get('to') not in ROSTER:
                 raise ValueError('请选择一位居民。')
-        if kind=='advance' and cmd.get('target') not in ('shift','day','step','incident'):
+        if kind=='advance' and cmd.get('target') not in ('shift','day','step','incident','quarter'):
             raise ValueError('请选择推进目标。')
         before = self.dump()
         if isinstance(self.world,Shift):
@@ -221,7 +247,21 @@ class Session:
         elif kind == 'revisit':
             if not isinstance(self.world,Campaign) or not self.world.data['outcome'] or not self.crossroad:
                 raise ValueError('结束的任期才可回到记录中的交班现场。')
+            self.decisions = [m for m in self.decisions if m['day'] < self.crossroad['day']]
             self.world = self.attach_residents(Campaign.restore(self.crossroad['world']))
+            self.mornings = [m for m in self.mornings if m['day'] <= self.world.day]
+        elif kind == 'rewind' and 'decision' in cmd:
+            mark = next((m for m in self.decisions if m['id'] == cmd['decision']), None)
+            if not mark or not isinstance(self.world, Campaign):
+                raise ValueError('这条决定已不在当前时间线。')
+            saved = json.loads(zlib.decompress(base64.b64decode(mark['checkpoint'])))
+            if 'world' in saved:
+                self.crossroad = saved['crossroad']
+                saved = saved['world']
+            elif self.crossroad and len(self.crossroad['world']['log']) > len(saved['log']):
+                self.crossroad = None
+            self.world = self.attach_residents(Campaign.restore(saved))
+            self.decisions = self.decisions[:self.decisions.index(mark)]
             self.mornings = [m for m in self.mornings if m['day'] <= self.world.day]
         elif kind == 'rewind':
             day = cmd.get('day')
@@ -230,10 +270,13 @@ class Session:
                 raise ValueError('这一天没有可回溯的晨间记录。')
             self.world = self.attach_residents(Campaign.restore(morning))
             self.mornings = [m for m in self.mornings if m['day'] <= day]
+            self.decisions = [m for m in self.decisions if m['day'] < day]
             if self.crossroad and self.crossroad['day'] >= day:
                 self.crossroad = None
         elif kind == 'retry' and isinstance(self.world, Campaign):
             self.crossroad = None
+            self.decisions = []
+            self.mornings = []
             last = self.world.data
             opening = self.world.starting_opening
             self.world = self.attach_residents(Campaign(last['seed'], opening=opening, map_version=last['mapVersion'], profiles=last.get('profiles', 'classic')))
@@ -246,7 +289,7 @@ class Session:
                 raise ValueError('种子须为 0 至 4294967295 的整数。')
             if cmd.get('mode')=='campaign':
                 self.world = self.attach_residents(Campaign(seed, opening=cmd.get('opening'), map_version=MAP_VERSION, profiles=cmd.get('profiles', 'classic')))
-                if cmd.get('opening') == 'photo' or cmd.get('profiles') == 'varied':
+                if cmd.get('opening') in ('photo','archive') or cmd.get('profiles') == 'varied':
                     self.perspective = 'mayor'
             elif cmd.get('mode')=='shift':
                 if not self.live_model:
@@ -255,6 +298,7 @@ class Session:
             else:
                 raise ValueError('未知开局。')
             self.crossroad = None
+            self.decisions = []
             self.mornings = []
             if isinstance(self.world, Campaign):
                 self.remember_morning(self.world)
@@ -263,12 +307,30 @@ class Session:
         elif kind=='load':
             if not self.path.is_file():
                 raise ValueError('还没有存档。')
-            self.world=self.restore(json.loads(self.path.read_text(encoding='utf-8')))
+            archive = json.loads(self.path.read_text(encoding='utf-8'))
+            self.world = self.restore(archive)
+            seat = archive.get('perspective')
+            if seat in ('observer','mayor'):
+                self.perspective = seat
         elif kind in ('order','advance','letter','notice','prioritize'):
             if not self.live_model and isinstance(self.world, Shift):
                 raise ValueError('这份首班存档使用本机模型。可查阅原记录，或新开十天任期。')
             try:
                 if isinstance(self.world, Campaign):
+                    if kind != 'advance':
+                        label = cmd.get('text', '')
+                        if kind == 'order':
+                            label = next((o['label'] for o in self.world._orders() if o['id'] == cmd.get('id')), '')
+                        elif kind == 'prioritize':
+                            label = '调整检修排班'
+                        prefix = '写给' + cmd['to'] + '：' if kind == 'letter' else '发布通告：' if kind == 'notice' else ''
+                        history = {'world':before['world'], 'crossroad':before['crossroad']}
+                        packed = zlib.compress(json.dumps(history, ensure_ascii=False).encode(), 1)
+                        last_mark = int(self.decisions[-1]['id']) if self.decisions else 0
+                        mark = dict(id=str(max(self.rev, last_mark) + 1),
+                                    day=self.world.day, time=self.world.time, label=prefix + label[:100],
+                                    checkpoint=base64.b64encode(packed).decode())
+                        self.decisions = self.decisions + [mark]
                     snapshot = self.world.act(cmd, perspective=self.perspective)
                 else:
                     snapshot = self.world.act(cmd)
@@ -341,6 +403,15 @@ def _serve(port, path, launch, lease, preferred, offline, endpoint):
 
         def do_GET(self):
             url = urlsplit(self.path)
+            if url.path == '/api/secrets':
+                try:
+                    with session.lock:
+                        events = session.secret_history(int(parse_qs(url.query)['revision'][0]))
+                    return self.reply(200, events)
+                except StaleWindow as error:
+                    return self.reply(409, {'error':str(error)})
+                except (KeyError, ValueError) as error:
+                    return self.reply(400, {'error':str(error)})
             if url.path == '/api/notebook':
                 params = parse_qs(url.query)
                 try:

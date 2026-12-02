@@ -1206,6 +1206,13 @@ form button[type="submit"],
   white-space: nowrap;
   flex: none;
 }
+@media (min-width: 761px) and (max-width: 920px) {
+  .mast-inner { flex-wrap: wrap; row-gap: 4px; padding-block: 6px; }
+  .brand-text { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .brand-text > span { border: 0; padding: 0; }
+  .file-menu { margin-left: auto; gap: 4px; }
+  .file-menu button { padding-inline: 8px; }
+}
 @media (max-width: 600px) {
   .mast-inner {
     flex-wrap: wrap;
@@ -1837,3 +1844,26 @@ body.at-title main { max-width: none; width: 100%; margin: 0; padding: 0; }
 .lesson-skip { color:#c6c9bf; font-size:12px; }
 .lesson-next { background:#e9be75; color:#222820; padding:6px 16px; margin-top:12px; }
 .in-lesson #toast { display:none; }
+
+.secret-filters { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.secret-filters select { max-width: 100%; }
+.secret-entries { padding: 0; margin: 0; list-style: none; }
+.secret-entries li { border-inline-start: 2px solid #89906f; padding: .35rem .8rem .95rem; }
+.secret-entries .private-entry { border-color: #a88cbd; }
+.secret-entries header { display: flex; gap: .8rem; align-items: baseline; color: #c0c3af; }
+.secret-entries time { font-variant-numeric: tabular-nums; }
+.secret-entries p { margin: .3rem 0; line-height: 1.55; overflow-wrap: anywhere; }
+.rewind-choice { text-align: start; overflow-wrap: anywhere; }
+.secret-detail-toggle { display: inline-flex; align-items: center; gap: .4rem; font-size: .84rem; }
+.secret-detail-toggle input { width: auto; }
+.custody-summary { border-block: 1px solid #58624e; padding: .75rem 0; line-height: 1.6; }
+.secret-basis { margin-block: .35rem; }
+.secret-basis summary { cursor: pointer; font-size: .84rem; color: #d0c4d7; }
+#archive-instruction { font-size: .84rem; color: #d4d8c5; line-height: 1.5; margin: .25rem 0 .7rem; }
+
+#archive-map-size { display: none; }
+@media (max-width: 760px) {
+  .archive-scene #archive-map-size { display: inline-flex; }
+  .archive-scene #open-guide { display: none; }
+  .archive-scene:not(.full-archive-map) .map-scroll { max-height: min(18svh, 140px); }
+}

@@ -112,3 +112,13 @@ test('outside-world drafts name a signed object that has reached this mayor', as
   assert.match(hint(ruler,[ruler,ticket])[0].text,/折叠铜尺/);
   assert.match(hint({...ruler,id:'u',itemName:undefined,keepsakeAction:'update'},[ruler,ticket])[0].text,/折叠铜尺/);
 });
+
+test('the two residents named in the deposit letter can be contacted from the desk',async()=>{
+  const {deskContacts,namedContacts}=await import('../../pixel_web/desk-mail.js');
+  const people=['陈冬','唐梅','卢青','档案值班员'].map(name=>({name,role:'巡检',floor:1}));
+  const opening={from:'档案值班员',to:'市长',kind:'letter',day:1,time:'08:00',archiveAct:'opening',
+    text:'唐梅把合影存在档案室。卢青可能认得照片里的人。',mentionedResidents:['唐梅','卢青']};
+  const state={people,day:1,time:'08:00',startingOpening:'archive',orders:[],inbox:[opening]};
+  assert.deepEqual(deskContacts(state).map(p=>p.name),['档案值班员','唐梅','卢青']);
+  assert.deepEqual(namedContacts(opening.text,people,opening.mentionedResidents).map(p=>p.name),['唐梅','卢青']);
+});

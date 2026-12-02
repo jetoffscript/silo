@@ -37,6 +37,15 @@ class OpenTables(unittest.TestCase):
         until(control, 1, 20)
         self.assertFalse(any(e.get('tableAction') for e in control.data['log']))
 
+    def test_last_playable_evening_depends_on_the_length_of_the_term(self):
+        g = Campaign(18, opening='formal')
+        g.data.update(day=10, hour=8)
+        post(g, day=11)
+        self.assertEqual(g.data['tables'][-1]['day'], 11)
+        g.data['day'] = 11
+        with self.assertRaises(ValueError):
+            post(g, day=12)
+
     def test_invalid_or_duplicate_table_does_not_publish_a_notice(self):
         g = Campaign(18)
         post(g)

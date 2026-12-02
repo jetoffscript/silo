@@ -281,5 +281,7 @@ def advance(g, target, boards):
             listener(g)
         if c.get("paper") and not c.get("filing"):
             return
+        if target == "quarter":
+            return
         if (target == "step" and any(visible_to_mayor(e) for e in g.data["log"][offset:])) or (target == "day" and dawn):
             return

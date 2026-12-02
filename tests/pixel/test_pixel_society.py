@@ -337,7 +337,7 @@ class SocietyTests(unittest.TestCase):
             g.act({'type': 'letter', 'to': n, 'text': '昨天检修台的工具真是你领的吗，还是今天我告诉你的？'})
         advance(g)
         replies = {e['from']: e for e in g.data['log'] if e['day'] == 2 and e.get('backend')}
-        self.assertIn('借调点名到场', replies['阿岚']['text'])
+        self.assertIn('已到检修台，领了工具', replies['阿岚']['text'])
         self.assertIn('没有亲历记录', replies['江柏']['text'])
         self.assertIsNotNone(replies['阿岚'].get('because'))
         self.assertIsNone(replies['江柏'].get('because'))

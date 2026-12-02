@@ -112,7 +112,21 @@ def crowded(tick, point, occupied):
                and abs(point['x']-other['x'])+abs(point['y']-other['y'])<=2 for at,other in occupied)
 
 
-def exchange(game,pair,views,moment,tick,point,map_data):
+def previous_question(game, sender, listener, kind):
+    words = {'water': ('水位', '水表'), 'lamp': ('手灯',), 'work': ('检修', '工单'),
+             'sample': ('样件', '样品')}.get(kind, ())
+    for note in reversed(game.people[sender]['memory']):
+        if game.day - note['day'] > 2:
+            continue
+        row = original(game, note['source'])
+        if (row['kind'] in ('letter', 'talk') and row['from'] == listener and row['to'] == sender
+                and any(word in row['text'] for word in words)
+                and any(word in row['text'] for word in ('？', '?', '请', '想知道'))):
+            return row['id']
+    return None
+
+
+def exchange(game,pair,views,moment,tick,point,map_data, *, paths=None):
     first,second=pair
     for n in pair:
         v=views[n]
@@ -126,21 +140,32 @@ def exchange(game,pair,views,moment,tick,point,map_data):
             if game.day-fact['day']>2 or key in v['told'] or key in other['known']:
                 continue
             interest,familiar=relevance(listener,other,sender,fact)
-            if not interest and not (familiar and fact['kind']=='sample'):
+            question = previous_question(game, sender, listener, fact['kind']) if paths is not None else None
+            if not question and not interest and not (familiar and fact['kind']=='sample'):
                 continue
-            priority=(fact['kind']=='water' and fact['value']<=2, interest and familiar,
+            priority=(fact['kind']=='water' and fact['value']<=2, bool(question), interest and familiar,
                       fact['kind']=='lamp',fact['day'],fact['time'])
-            options.append((priority,sender,listener,fact,interest,familiar))
+            options.append((priority,sender,listener,fact,interest,familiar,question))
     if not options:
         return False
-    _,sender,listener,fact,interest,familiar=max(options,key=lambda row:row[:3])
+    _,sender,listener,fact,interest,familiar,shared_question=max(options,key=lambda row:row[:3])
     if game._roll(sender+'>'+listener,'路上近况'+fact['kind'])>=14+14*familiar+8*interest:
         return False
+    if paths is not None:
+        recipient = views[listener]
+        # The recipient independently weighs a stranger's news against existing commitments.
+        urgency = fact['kind'] == 'water' and fact['value'] <= 2
+        willingness = recipient['energy'] // 2 + recipient['trust'].get(sender, 45) // 2
+        willingness += 20 * urgency - 16 * recipient['committed']
+        if game._roll(listener, '停步听' + sender + fact['key']) >= willingness:
+            return False
     when='今天' if fact['day']==game.day else f"第{fact['day']}天"
     statement=f"{when}{fact['time']}，{fact['description']}。"
     def say(a,b,body,tag,**metadata):
-        return walk_line(game,a,b,body,tag,moment,tick,point,map_data,newsKind=fact['kind'],**metadata)
-    report=say(sender,listener,statement,'walk_heard',walkAction='news',because=fact['source'],fieldKey=fact['key'])
+        return walk_line(game,a,b,body,tag,moment,tick,point,map_data,paths=paths,newsKind=fact['kind'],**metadata)
+    report=say(sender,listener,('上次你问的事，我刚好有记录。' if shared_question else '') + statement,'walk_heard',walkAction='news',because=fact['source'],fieldKey=fact['key'])
+    if shared_question:
+        report['replyTo'] = shared_question
     a,b=game.people[sender],game.people[listener]
     a['walkNews'].setdefault('told',{})[fact['key']]=report['id']
     b['walkNews'].setdefault('heard',{})[fact['key']]=report['id']
@@ -151,7 +176,7 @@ def exchange(game,pair,views,moment,tick,point,map_data):
         return True
     v=views[listener]
     due=game.day+int(game.hour>=20)
-    if (due>=10 or v['check'] or v['checked'].get(fact['kind'], -5)>=game.day-2
+    if (due>=game.term_days or v['check'] or v['checked'].get(fact['kind'], -5)>=game.day-2
             or (fact['kind']=='water' and fact['value']>2 and ROSTER[listener]['部门']!='农场')):
         return True
     if not (PROFILES[listener]['习惯']=='自验' or '核对' in v['priority'] or v['trust'].get(sender,48)>=58):

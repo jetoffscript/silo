@@ -111,11 +111,11 @@ def _landmark(point, map_data):
     return near['name'] if (near['x'], near['y']) == (point['x'], point['y']) else f"{near['name']}附近"
 
 
-def walk_line(game, sender, recipient, text, tag, moment, tick, point, map_data, **metadata):
+def walk_line(game, sender, recipient, text, tag, moment, tick, point, map_data, paths=None, **metadata):
     """A conversation on the traveled route. Both modes use the same visual evidence."""
     place = _landmark(point, map_data)
     names = (sender, recipient)
-    paths = {n: game.people[n]['route'] for n in names}
+    paths = paths or {n: game.people[n]['route'] for n in names}
     approach = {n: [path[min(i,len(path)-1)] for i in range(max(0,tick-2),tick+1)] for n,path in paths.items()}
     e = game._event('talk',sender,recipient,text,time=moment,place=place,duringWalk=True,
                     approach=approach,positions=[approach[n][-1] for n in names],point=point,tick=tick,**metadata)
@@ -124,7 +124,7 @@ def walk_line(game, sender, recipient, text, tag, moment, tick, point, map_data,
     return e
 
 
-def speak_on_walk(game, pair, views, moment, tick, point, map_data):
+def speak_on_walk(game, pair, views, moment, tick, point, map_data, *, paths=None):
     first, second = pair
     people = game.people
     if people[first]['contacts'].get(second, -3) >= game.day - 1:
@@ -144,7 +144,7 @@ def speak_on_walk(game, pair, views, moment, tick, point, map_data):
     due = game.day + int(game.hour >= 18)
     asks_relief = (
         a['debt'] > 0
-        and due <= 10
+        and due <= game.term_days
         and not any(r['requester'] == first and r['due'] >= game.day for r in game.data['relief'])
     )
     if not asks_relief:
@@ -156,7 +156,7 @@ def speak_on_walk(game, pair, views, moment, tick, point, map_data):
     if game._roll(first + second, '擦肩') > 23 + (a['trust'].get(second, 48) - 45) // 2 + a['grievance']:
         return False
     def say(n, other, text, tag):
-        return walk_line(game,n,other,text,tag,moment,tick,point,map_data)
+        return walk_line(game,n,other,text,tag,moment,tick,point,map_data,paths=paths)
 
     for n, other in ((first, second), (second, first)):
         people[n]['contacts'][other] = game.day
@@ -196,7 +196,7 @@ def speak_on_walk(game, pair, views, moment, tick, point, map_data):
         say(second, first, '我想把手头的事情先收好。这回别等我了。', 'declined')['because'] = offer['id']
         return True
     due = game.day + int(game.hour >= 20)
-    if due >= 10:
+    if due >= game.term_days:
         say(second, first, '要收任期末班了。这事我自己记在簿上，下回再约。', 'declined')['because'] = offer['id']
         return True
     confirmation = say(second, first, f"好，第{due}天晚饭后我去{WISHES[key][1]}找你。", 'accepted')

@@ -43,7 +43,7 @@ def validate(game, invitation):
     day, place = invitation.get('day'), invitation.get('place')
     if not isinstance(place, str) or place not in ROOMS:
         raise ValueError('这处地点没有晚间开放的桌子。')
-    if type(day) != int or not (game.day <= day <= min(9, game.day + 1)) or (day == game.day and game.hour >= 19):
+    if type(day) != int or not (game.day <= day <= min(game.term_days - 1, game.day + 1)) or (day == game.day and game.hour >= 19):
         raise ValueError('请选择今天或明天尚未开始的19时碰头。任期最后一晚18时交班。')
     if any(t['day'] == day and t['place'] == place for t in game.data['tables']):
         raise ValueError('这张桌子当晚已有约，可以另选地点或日期。')

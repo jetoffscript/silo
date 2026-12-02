@@ -23,6 +23,8 @@ export function deskContacts(state) {
   const today = state.inbox.filter(e => e.day === state.day && e.to === "市长" && e.kind === "letter").reverse();
   const pending = pendingKeepsakes(state).reverse();
   const names = new Set([
+    ...(state.startingOpening === "archive" ? state.inbox.filter(e => e.archiveAct && e.to === "市长")
+      .reverse().flatMap(e => [e.from, ...(e.mentionedResidents || [])]) : []),
     ...today.filter(e => e.time === state.time).map(e => e.from),
     ...pending.map(entry => entry.paper.from),
     ...today.map(e => e.from),
@@ -65,7 +67,7 @@ export function replyRequest(state, seen) {
 
 // A salutation, a passing resemblance, or an unseen provenance record is not
 // enough to identify someone. Link a named acquaintance or an attributed speaker.
-export function namedContacts(text, people) {
+export function namedContacts(text, people, mentioned = []) {
   const names = new Set(people.map(person => person.name));
   const contacts = [];
   const introductions = /平常我跟([^。！？；\n]+?)有来往|(?:签到页|晚桌签到)：([^。！？；\n]+)|在路上告诉我|写私信告诉我|告诉我|跟我讲过|回信说|写来(?=：)/gu;
@@ -88,5 +90,57 @@ export function namedContacts(text, people) {
       }
     }
   }
-  return contacts;
+  for (const name of mentioned) {
+    const start = text.indexOf(name);
+    if (names.has(name) && start >= 0 && !contacts.some(p => p.start === start)) contacts.push({start,name});
+  }
+  return contacts.sort((a,b) => a.start - b.start);
+}
+
+export function custodySummary(events) {
+  const stamp = e => "第" + e.day + "天 " + e.time;
+  const lines = [];
+  let borrowed = false, returned = false;
+  for (const e of events) {
+    if (e.archiveAct === "invite") lines.push(stamp(e) + "，" + e.sender + "邀请" + e.recipient + "上楼。");
+    if (e.archiveAct === "errand") lines.push(stamp(e) + "，" + e.sender + "私下托" + e.recipient + "取件。");
+    if (e.archiveAct === "pickup") {
+      borrowed = true;
+      lines.push(stamp(e) + "，" + e.recipient + "从柜里取走原件。");
+    }
+    if (e.archiveAct === "view") lines.push(stamp(e) + "，" + e.sender + (e.place ? "在" + e.place : "") + "当面辨认，" + e.recipient + "在场。");
+    if (e.archiveAct === "return") {
+      returned = true;
+      lines.push(stamp(e) + "，" + e.sender + "归还了原件。");
+    }
+  }
+  if (!borrowed) lines.push("尚无原件离柜记录。");
+  else if (!returned) lines.push("尚无归还记录。");
+  return lines.join(" ");
+}
+
+export function archiveInterruption(state, previous) {
+  if (!["formal","archive"].includes(state.startingOpening)) return;
+  return state.inbox.find(e => !previous.has(e.id) && e.to === "市长" &&
+    (e.archiveAct === "verify" || state.startingOpening === "formal" && ["opening","request"].includes(e.archiveAct)));
+}
+
+export function archiveLetterOpenings(state, original) {
+  if (original?.archiveAct === "request" && original.day === state.day && state.minute < 16 * 60) {
+    return [
+      {label:"准许破例", text:"可以，你这次可以外借原件，交班前送回。"},
+      {label:"仍然留柜", text:"不同意这次外借，照片原件留在档案室。"},
+    ];
+  }
+  if (original?.archiveAct === "verify" && original.day === state.day && state.minute < 16 * 60) {
+    return [
+      {label:"准许取件", text:"允许你把照片原件带去食堂，交班前请送回档案室。"},
+      {label:"先别取件", text:"照片原件请留在档案室，你先别去取。"},
+    ];
+  }
+  return [
+    {label:"问去向", text:"你最后一次亲眼看到照片原件，是在哪里？"},
+    {label:"问托付", text:"你为了这张照片找过谁？"},
+    {label:"催归还", text:"请把照片原件送回档案室，送到后告诉我。"},
+  ];
 }
